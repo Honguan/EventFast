@@ -817,7 +817,7 @@ static void TestUiQueryCompletion()
             eventsGrid.ItemsSource = new[] { sampleGroup };
             eventsGrid.SelectedItem = sampleGroup;
             detailsTabs.SelectedIndex = 0;
-            Assert(occurrencesGrid.Items.Count == 2);
+            Assert(occurrencesGrid.Items.Count == 2 && ((FrameworkElement)window.FindName("OccurrencesPanel")).Visibility == Visibility.Visible);
             var occurrencesHeader = (TextBlock)window.FindName("OccurrencesHeader");
             Assert(detailsTabs.Items.Count == 2 &&
                    detailsTabs.Items[0] == eventContentTab && detailsTabs.Items[1] == parsedXmlTab &&

@@ -99,8 +99,8 @@
     <Grid Margin="16" SizeChanged="Layout_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-            <RowDefinition Height="*" MinHeight="140" /><RowDefinition Height="8" />
-            <RowDefinition Height="*" MinHeight="145" /><RowDefinition Height="Auto" />
+            <RowDefinition Height="2*" MinHeight="140" /><RowDefinition Height="8" />
+            <RowDefinition Height="3*" MinHeight="145" /><RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,12">
             <WrapPanel x:Name="SourceControls" DockPanel.Dock="Right" VerticalAlignment="Center">
@@ -244,17 +244,9 @@
         <GridSplitter Grid.Row="3" Height="8" HorizontalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="Transparent" ShowsPreview="True" AutomationProperties.Name="{local:Loc ResizeDetails}" />
         <Border Grid.Row="4" Background="White" BorderBrush="#DDE0E8" BorderThickness="1" CornerRadius="8" Padding="12,10,12,12">
             <DockPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button Content="{local:Loc CopyProblem}" Click="CopyProblem_Click" Margin="0,0,6,0" Padding="10,4" />
-                    <Button x:Name="CopyFullButton" Content="{local:Loc CopyFull}" Click="CopyFull_Click" IsEnabled="False" Margin="0,0,6,0" Padding="10,4" />
-                    <Button Content="{local:Loc SearchPossibleCauses}" Click="SearchSelectedEventOnline_Click" Padding="10,4" />
-                </StackPanel>
-                <TextBlock Text="{local:Loc ProblemDetails}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            </DockPanel>
             <Grid>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="250" MinWidth="120" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" MinWidth="200" /></Grid.ColumnDefinitions>
-            <DockPanel>
+            <Grid.ColumnDefinitions><ColumnDefinition x:Name="OccurrencesColumn" Width="0" /><ColumnDefinition x:Name="OccurrencesSplitterColumn" Width="0" /><ColumnDefinition Width="*" MinWidth="200" /></Grid.ColumnDefinitions>
+            <DockPanel x:Name="OccurrencesPanel" Visibility="Collapsed">
                 <TextBlock x:Name="OccurrencesHeader" DockPanel.Dock="Top" Text="{local:Loc GroupedEvents}" Foreground="#596174" Margin="0,7,0,9" />
                 <DataGrid x:Name="OccurrencesGrid" IsReadOnly="True" AutoGenerateColumns="False"
                           EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -266,7 +258,7 @@
                     </DataGrid.Columns>
                 </DataGrid>
             </DockPanel>
-            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="{local:Loc ResizeDetails}" />
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="{local:Loc ResizeDetails}" />
             <TabControl x:Name="DetailsTabs" Grid.Column="2" BorderThickness="0,1,0,0" BorderBrush="#E7E9F0" Background="Transparent" Padding="0">
                 <TabItem x:Name="EventContentTab" Header="{local:Loc EventContent}">
                     <Grid Margin="0,8,0,0">
@@ -307,6 +299,11 @@
                     </Grid>
                 </TabItem>
             </TabControl>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                <Button Content="{local:Loc CopyProblem}" Click="CopyProblem_Click" Margin="0,0,6,0" Padding="8,3" MinHeight="28" />
+                <Button x:Name="CopyFullButton" Content="{local:Loc CopyFull}" Click="CopyFull_Click" IsEnabled="False" Margin="0,0,6,0" Padding="8,3" MinHeight="28" />
+                <Button Content="{local:Loc SearchCauses}" ToolTip="{local:Loc SearchPossibleCauses}" AutomationProperties.Name="{local:Loc SearchPossibleCauses}" Click="SearchSelectedEventOnline_Click" Padding="8,3" MinHeight="28" />
+            </StackPanel>
             </Grid>
             </DockPanel>
         </Border>

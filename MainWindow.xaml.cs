@@ -26,6 +26,7 @@ public partial class MainWindow : Window, IDisposable
     private string? _providerFilter;
     private string? _quickQuery;
     private bool _compactLayout;
+    private GridLength _occurrencesWidth = new(230);
     private bool _quickFiltersExpanded;
     private string _selectedXml = "";
     private EventRow? _selectedRow;
@@ -728,12 +729,27 @@ public partial class MainWindow : Window, IDisposable
             OccurrencesGrid.ItemsSource = group.Events;
             OccurrencesHeader.Text = Localization.Format("GroupedEventsCount", group.Count);
             OccurrencesGrid.SelectedItem = group.Events[^1];
+            ShowOccurrences(group.Count > 1);
         }
         else
         {
             OccurrencesGrid.ItemsSource = null;
             OccurrencesHeader.Text = Localization.Text("GroupedEvents");
+            ShowOccurrences(false);
         }
+    }
+
+    // A single-event group has nothing to pick from, so the content gets the full width.
+    private void ShowOccurrences(bool show)
+    {
+        if (show == (OccurrencesPanel.Visibility == Visibility.Visible))
+            return;
+        if (!show)
+            _occurrencesWidth = OccurrencesColumn.Width;
+        OccurrencesPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        OccurrencesColumn.MinWidth = show ? 120 : 0;
+        OccurrencesColumn.Width = show ? _occurrencesWidth : new GridLength(0);
+        OccurrencesSplitterColumn.Width = new GridLength(show ? 8 : 0);
     }
 
     private async void EventsGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e) => await LoadSelectedDetailsAsync();
