@@ -688,7 +688,7 @@ public partial class MainWindow : Window, IDisposable
                     EventsGrid.SelectedItems.Add(group);
             OccurrencesGrid.ItemsSource = replacement?.Events;
             OccurrencesGrid.SelectedItem = selectedOccurrence;
-            OccurrencesTab.Header = replacement is null
+            OccurrencesHeader.Text = replacement is null
                 ? Localization.Text("GroupedEvents")
                 : Localization.Format("GroupedEventsCount", replacement.Count);
             if (replacement is not null && _selectedRow is not null && _selectedMessage is not null)
@@ -706,7 +706,7 @@ public partial class MainWindow : Window, IDisposable
         UpdateFilterVisuals();
         SetEmptyState(_emptyStateKey);
         if (_selectedRow is not null && !CopyFullButton.IsEnabled)
-            _ = LoadSelectedDetailsAsync(_selectedRow, showContent: false);
+            _ = LoadSelectedDetailsAsync(_selectedRow);
     }
 
     private void EventsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -726,14 +726,13 @@ public partial class MainWindow : Window, IDisposable
         if (EventsGrid.SelectedItem is ProblemGroup group)
         {
             OccurrencesGrid.ItemsSource = group.Events;
-            OccurrencesTab.Header = Localization.Format("GroupedEventsCount", group.Count);
-            DetailsTabs.SelectedIndex = 0;
+            OccurrencesHeader.Text = Localization.Format("GroupedEventsCount", group.Count);
             OccurrencesGrid.SelectedItem = group.Events[^1];
         }
         else
         {
             OccurrencesGrid.ItemsSource = null;
-            OccurrencesTab.Header = Localization.Text("GroupedEvents");
+            OccurrencesHeader.Text = Localization.Text("GroupedEvents");
         }
     }
 
@@ -798,16 +797,10 @@ public partial class MainWindow : Window, IDisposable
             return;
 
         if (OccurrencesGrid.SelectedItem is EventRow row)
-            await LoadSelectedDetailsAsync(row, showContent: false);
-    }
-
-    private async void OccurrencesGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
-    {
-        if (OccurrencesGrid.SelectedItem is EventRow row)
             await LoadSelectedDetailsAsync(row);
     }
 
-    private async Task LoadSelectedDetailsAsync(EventRow? selectedRow = null, bool showContent = true)
+    private async Task LoadSelectedDetailsAsync(EventRow? selectedRow = null)
     {
         if (EventsGrid.SelectedItem is not ProblemGroup group)
             return;
@@ -816,8 +809,6 @@ public partial class MainWindow : Window, IDisposable
         var request = ++_detailsLoadVersion;
         _selectedRow = row;
         _selectedMessage = row.Message ?? row.Details;
-        if (showContent && DetailsTabs.SelectedItem != ParsedXmlTab)
-            DetailsTabs.SelectedItem = EventContentTab;
         DetailsBox.Text = Localization.Text("LoadingDetails");
         _selectedXml = "";
         CopyXmlButton.IsEnabled = false;
@@ -894,12 +885,9 @@ public partial class MainWindow : Window, IDisposable
     internal static string FormatDetails(ProblemGroup group, EventRow row, string message)
     {
         var line = Environment.NewLine;
+        // The message comes first: it is what the reader opened the event for.
         return
-            $"{Localization.Text("SummaryHeading")}{line}" +
-            $"{group.Problem}{line}" +
-            $"{Localization.Text("Occurrences")}: {group.Count:N0}{line}" +
-            $"{Localization.Text("FirstSeen")}: {group.FirstSeen:yyyy-MM-dd HH:mm:ss}{line}" +
-            $"{Localization.Text("LastSeen")}: {group.LastSeen:yyyy-MM-dd HH:mm:ss}{line}{line}" +
+            $"{Localization.Text("EventMessageHeading")}{line}{message.Trim()}{line}{line}" +
             $"{Localization.Text("EventInfoHeading")}{line}" +
             $"{Localization.Text("ColumnTime")}: {row.Time:yyyy-MM-dd HH:mm:ss}{line}" +
             $"{Localization.Text("ColumnSeverity")}: {row.DisplayLevel}{line}" +
@@ -908,7 +896,11 @@ public partial class MainWindow : Window, IDisposable
             $"{Localization.Text("Channel")}: {row.Channel}{line}" +
             $"{Localization.Text("Computer")}: {row.Computer}{line}" +
             $"{Localization.Text("RecordId")}: {row.RecordId}{line}{line}" +
-            $"{Localization.Text("EventMessageHeading")}{line}{message.Trim()}";
+            $"{Localization.Text("SummaryHeading")}{line}" +
+            $"{group.Problem}{line}" +
+            $"{Localization.Text("Occurrences")}: {group.Count:N0}{line}" +
+            $"{Localization.Text("FirstSeen")}: {group.FirstSeen:yyyy-MM-dd HH:mm:ss}{line}" +
+            $"{Localization.Text("LastSeen")}: {group.LastSeen:yyyy-MM-dd HH:mm:ss}";
     }
 
     private void CopyProblem_Click(object sender, RoutedEventArgs e)
@@ -976,7 +968,7 @@ public partial class MainWindow : Window, IDisposable
     {
         FilterScroll.MaxHeight = Math.Clamp(e.NewSize.Height - 440, 64, 210);
         // Short windows hide the quick filters behind a toggle so the result list keeps its space.
-        _compactLayout = e.NewSize.Height < 600;
+        _compactLayout = e.NewSize.Height < 700;
         UpdateQuickFilterVisibility();
     }
 

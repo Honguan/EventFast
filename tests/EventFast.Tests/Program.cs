@@ -724,7 +724,6 @@ static void CaptureUiScreenshots(string prefix)
                     var grid = (DataGrid)window.FindName("EventsGrid");
                     grid.ItemsSource = groups;
                     grid.SelectedItem = groups.First(group => group.EventId == 153);
-                    ((TabControl)window.FindName("DetailsTabs")).SelectedIndex = 1;
                     var frame = new DispatcherFrame();
                     var timeout = Stopwatch.StartNew();
                     var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
@@ -751,7 +750,7 @@ static void CaptureUiScreenshots(string prefix)
                     if (bounds.Width <= 0 || bounds.Height <= 0 || bounds.Left < -1 || bounds.Right > content.ActualWidth + 1 || bounds.Bottom > content.ActualHeight + 1)
                         throw new InvalidOperationException($"{language} {size}: {name} is outside the content bounds: {bounds}");
                 }
-                var compact = size.Height < 600;
+                var compact = size.Height < 760;
                 Assert(((WrapPanel)window.FindName("QuickFilterPanel")).Visibility == (compact ? Visibility.Collapsed : Visibility.Visible) &&
                        ((Button)window.FindName("QuickToggleButton")).Visibility == (compact ? Visibility.Visible : Visibility.Collapsed));
                 var drawing = new DrawingVisual();
@@ -819,11 +818,11 @@ static void TestUiQueryCompletion()
             eventsGrid.SelectedItem = sampleGroup;
             detailsTabs.SelectedIndex = 0;
             Assert(occurrencesGrid.Items.Count == 2);
-            var occurrencesTab = (TabItem)window.FindName("OccurrencesTab");
-            Assert(detailsTabs.Items.Count == 3 && detailsTabs.Items[0] == occurrencesTab &&
-                   detailsTabs.Items[1] == eventContentTab && detailsTabs.Items[2] == parsedXmlTab &&
+            var occurrencesHeader = (TextBlock)window.FindName("OccurrencesHeader");
+            Assert(detailsTabs.Items.Count == 2 &&
+                   detailsTabs.Items[0] == eventContentTab && detailsTabs.Items[1] == parsedXmlTab &&
                    detailsBox.Parent is Grid contentGrid && contentGrid.ColumnDefinitions.Count == 0 &&
-                   !copyXmlButton.IsEnabled && occurrencesTab.Header.ToString() == "Group Events (2)" &&
+                   !copyXmlButton.IsEnabled && occurrencesHeader.Text == "Group Events (2)" &&
                    ((ComboBoxItem)timeBox.SelectedItem).Content.ToString() == "Last 48 hours" &&
                    searchBox.ReadLocalValue(Control.BorderBrushProperty) == DependencyProperty.UnsetValue && timeBox.ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue && levelBox.ReadLocalValue(Control.BorderBrushProperty) == DependencyProperty.UnsetValue &&
                    systemBox.ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue && applicationBox.ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue &&
@@ -850,13 +849,13 @@ static void TestUiQueryCompletion()
             Assert(applicationBox.ReadLocalValue(Control.BorderBrushProperty) == DependencyProperty.UnsetValue && activeFiltersText.Text.Contains("Channels: System"));
             applicationBox.IsChecked = true;
             window.ApplyLanguage("zh-TW", persist: false);
-            Assert(searchButton.Content.ToString() == "搜尋" && occurrencesTab.Header.ToString() == "群組事件 (2)" &&
+            Assert(searchButton.Content.ToString() == "搜尋" && occurrencesHeader.Text == "群組事件 (2)" &&
                    eventsGrid.SelectedItem is ProblemGroup &&
                    occurrencesGrid.Items.Count == 2 && detailsTabs.SelectedIndex == 0 &&
                    ((ComboBoxItem)timeBox.SelectedItem).Content.ToString() == "最近 48 小時" && timeBox.ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue &&
                    activeFiltersText.Text.StartsWith("啟用篩選：") && activeFiltersText.Text.Contains("最近 48 小時"));
             window.ApplyLanguage("en", persist: false);
-            Assert(searchButton.Content.ToString() == "Search" && occurrencesTab.Header.ToString() == "Group Events (2)" &&
+            Assert(searchButton.Content.ToString() == "Search" && occurrencesHeader.Text == "Group Events (2)" &&
                    eventsGrid.SelectedItem is ProblemGroup && ((ComboBoxItem)timeBox.SelectedItem).Content.ToString() == "Last 48 hours");
             var quickWindow = new MainWindow(new(Quick: "whea"));
             var quickPanel = (WrapPanel)quickWindow.FindName("QuickFilterPanel");

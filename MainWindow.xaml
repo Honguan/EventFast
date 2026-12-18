@@ -56,7 +56,23 @@
         </Style>
         <Style TargetType="DatePicker"><Setter Property="MinHeight" Value="30" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
         <Style TargetType="DatePickerTextBox"><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
-        <Style TargetType="TabItem"><Setter Property="Padding" Value="14,7" /></Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="#596174" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bar" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,2" Padding="12,6" Margin="0,0,4,0">
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#303976" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bar" Property="Background" Value="#EEF0FF" /></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Bar" Property="BorderBrush" Value="#5E6AD2" /><Setter Property="Foreground" Value="#303976" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="NumberText" TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Right" /></Style>
         <Style x:Key="NumberHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
             <Setter Property="HorizontalContentAlignment" Value="Right" />
@@ -84,7 +100,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
             <RowDefinition Height="*" MinHeight="140" /><RowDefinition Height="8" />
-            <RowDefinition Height="0.9*" MinHeight="145" /><RowDefinition Height="Auto" />
+            <RowDefinition Height="*" MinHeight="145" /><RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,12">
             <WrapPanel x:Name="SourceControls" DockPanel.Dock="Right" VerticalAlignment="Center">
@@ -228,39 +244,44 @@
         <GridSplitter Grid.Row="3" Height="8" HorizontalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="Transparent" ShowsPreview="True" AutomationProperties.Name="{local:Loc ResizeDetails}" />
         <Border Grid.Row="4" Background="White" BorderBrush="#DDE0E8" BorderThickness="1" CornerRadius="8" Padding="12,10,12,12">
             <DockPanel>
-            <TextBlock DockPanel.Dock="Top" Text="{local:Loc ProblemDetails}" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,8" />
-            <TabControl x:Name="DetailsTabs">
-                <TabItem x:Name="OccurrencesTab" Header="{local:Loc GroupedEvents}">
-                    <DataGrid x:Name="OccurrencesGrid" IsReadOnly="True" AutoGenerateColumns="False"
-                              EnableRowVirtualization="True" EnableColumnVirtualization="True"
-                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                              SelectionChanged="OccurrencesGrid_SelectionChanged" MouseDoubleClick="OccurrencesGrid_MouseDoubleClick">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="{local:Loc ColumnTime}" Binding="{Binding Time, StringFormat=yyyy-MM-dd HH:mm:ss}" Width="160" />
-                            <DataGridTextColumn Header="{local:Loc ColumnSeverity}" Binding="{Binding DisplayLevel}" Width="90" ElementStyle="{StaticResource SeverityText}" />
-                            <DataGridTextColumn Header="{local:Loc EventId}" Binding="{Binding EventId}" Width="85" ElementStyle="{StaticResource NumberText}" HeaderStyle="{StaticResource NumberHeader}" />
-                            <DataGridTextColumn Header="{local:Loc ColumnSource}" Binding="{Binding Provider}" Width="2*" MinWidth="150" />
-                            <DataGridTextColumn Header="{local:Loc Channel}" Binding="{Binding Channel}" Width="2*" MinWidth="150" />
-                            <DataGridTextColumn Header="{local:Loc RecordId}" Binding="{Binding RecordId}" Width="100" ElementStyle="{StaticResource NumberText}" HeaderStyle="{StaticResource NumberHeader}" />
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </TabItem>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="{local:Loc CopyProblem}" Click="CopyProblem_Click" Margin="0,0,6,0" Padding="10,4" />
+                    <Button x:Name="CopyFullButton" Content="{local:Loc CopyFull}" Click="CopyFull_Click" IsEnabled="False" Margin="0,0,6,0" Padding="10,4" />
+                    <Button Content="{local:Loc SearchPossibleCauses}" Click="SearchSelectedEventOnline_Click" Padding="10,4" />
+                </StackPanel>
+                <TextBlock Text="{local:Loc ProblemDetails}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="250" MinWidth="120" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" MinWidth="200" /></Grid.ColumnDefinitions>
+            <DockPanel>
+                <TextBlock x:Name="OccurrencesHeader" DockPanel.Dock="Top" Text="{local:Loc GroupedEvents}" Foreground="#596174" Margin="0,7,0,9" />
+                <DataGrid x:Name="OccurrencesGrid" IsReadOnly="True" AutoGenerateColumns="False"
+                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                          AutomationProperties.Name="{local:Loc GroupedEvents}"
+                          SelectionChanged="OccurrencesGrid_SelectionChanged">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{local:Loc ColumnTime}" Binding="{Binding Time, StringFormat=yyyy-MM-dd HH:mm:ss}" Width="150" />
+                        <DataGridTextColumn Header="{local:Loc ColumnSeverity}" Binding="{Binding DisplayLevel}" Width="*" MinWidth="70" ElementStyle="{StaticResource SeverityText}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="{local:Loc ResizeDetails}" />
+            <TabControl x:Name="DetailsTabs" Grid.Column="2" BorderThickness="0,1,0,0" BorderBrush="#E7E9F0" Background="Transparent" Padding="0">
                 <TabItem x:Name="EventContentTab" Header="{local:Loc EventContent}">
-                    <Grid Margin="8">
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <Button Content="{local:Loc CopyProblem}" Click="CopyProblem_Click" Margin="0,0,6,0" Padding="10,4" />
-                            <Button x:Name="CopyFullButton" Content="{local:Loc CopyFull}" Click="CopyFull_Click" IsEnabled="False" Margin="0,0,6,0" Padding="10,4" />
-                            <Button Content="{local:Loc SearchPossibleCauses}" Click="SearchSelectedEventOnline_Click" Padding="10,4" />
-                        </StackPanel>
-                        <TextBox x:Name="DetailsBox" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                    <Grid Margin="0,8,0,0">
+                        <TextBox x:Name="DetailsBox" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
                                  Padding="12" FontFamily="Microsoft JhengHei UI" FontSize="14" TextBlock.LineHeight="22"
-                                 Background="White" BorderBrush="#C7D2DE"
+                                 Background="White" BorderBrush="#E7E9F0" AutomationProperties.Name="{local:Loc EventContent}"
                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                        <TextBlock Text="{local:Loc SelectProblemHint}" IsHitTestVisible="False" Foreground="#666D80" TextWrapping="Wrap" TextAlignment="Center"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,8">
+                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=DetailsBox}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                        </TextBlock>
                     </Grid>
                 </TabItem>
                 <TabItem x:Name="ParsedXmlTab" Header="{local:Loc ParsedXml}">
-                    <Grid Margin="8">
+                    <Grid Margin="0,8,0,0">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -286,6 +307,7 @@
                     </Grid>
                 </TabItem>
             </TabControl>
+            </Grid>
             </DockPanel>
         </Border>
 
