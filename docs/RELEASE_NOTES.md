@@ -1,29 +1,29 @@
-# EventFast v1.2.0
+# EventFast v1.3.0
 
 ## 新增與改善
 
-- 問題列表在問題名稱後顯示最新事件的內容摘要，同名問題可直接分辨；滑鼠停留顯示完整內容。
-- 嚴重性以顏色標示：嚴重（紅色粗體）、錯誤（橘紅）、警告（琥珀色），文字仍保留。
-- 視窗高度不足時，快捷條件收合為「快捷條件 ▾」按鈕，結果列表保留更多空間。
-- 匯出範圍加上「匯出：」標籤；詳細資料區改為與篩選區一致的卡片樣式。
-- 次數、Event ID、Record ID 欄位改為靠右對齊。
+- 詳細區改為左右並排：左側發生紀錄、右側事件內容。選取問題或發生紀錄即顯示內容，不需再切換分頁或雙擊。
+- 事件內容把訊息排在最前面，接著事件資訊，最後是問題摘要。
+- 複製與搜尋按鈕移到詳細區標題列，內容可視範圍變大。
+- 分頁改為底線樣式並移除多餘框線；未選取問題時顯示提示。
+- 視窗高度較小時更早收合快捷條件，保留更多空間給列表與內容。
 
-## 修正
+## 變更
 
-- 啟用篩選時下拉選單文字貼頂、內距消失。
-- 日期欄位文字未垂直置中。
+- 發生紀錄清單只顯示時間與等級；Channel 與 Record ID 改在事件內容的「事件資訊」區段。
+- 「複製完整內容」的文字順序隨之調整（訊息在前）。
 
 ## English
 
-- Problem rows show a one-line summary of the latest event, so groups with the same label can be told apart; hover for the full text.
-- Severity is color-coded (Critical, Error, Warning) while keeping the text label.
-- Short windows collapse quick filters behind a "Quick filters ▾" toggle.
-- Added an "Export:" label, card styling for the details pane, and right-aligned numeric columns.
-- Fixed active filter drop-downs losing alignment and padding, and date text not vertically centered.
+- The details pane shows the occurrence list and the event content side by side. Selecting a problem or an occurrence shows its content at once; no tab switch or double-click.
+- Event content starts with the message, followed by event information and the problem summary.
+- Copy and search buttons moved to the details header; tabs use a flat underline style; an empty-state hint appears when nothing is selected.
+- Quick filters collapse earlier on short windows.
+- The occurrence list shows time and severity only; channel and record ID are in the event information section.
 
 ## 下載與驗證 / Download and verification
 
-`EventFast-v1.2.0-win-x64.exe`：Windows 10／11 x64，單檔 self-contained，不需安裝 .NET。
+`EventFast-v1.3.0-win-x64.exe`：Windows 10／11 x64，單檔 self-contained，不需安裝 .NET。
 以同頁 `.sha256` 檔案核對下載檔雜湊。
 
 驗證涵蓋 Release 建置、一般／原生整合／UI／Excel 測試，以及中英文三種視窗尺寸的離屏截圖版面檢查。
