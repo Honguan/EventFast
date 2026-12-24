@@ -130,7 +130,11 @@ internal static partial class ProblemGrouping
         value = TempPathRegex().Replace(value, "<temp>");
         value = AnyHexRegex().Replace(value, "<code>");
         value = NumberRegex().Replace(value, "<n>");
-        return $"{value}|{string.Join('|', codes)}";
+        // Kernel-Power 41 lists its BugcheckCode first; different stop codes are different problems.
+        var bugCheck = row.EventId == 41 && row.Provider.EndsWith("Kernel-Power", StringComparison.OrdinalIgnoreCase)
+            ? row.Details.Split('\n', 2)[0].Trim()
+            : "";
+        return $"{value}|{string.Join('|', codes)}|{bugCheck}";
     }
 
     [GeneratedRegex(@"(?i)\b0x[\da-f]+\b")]

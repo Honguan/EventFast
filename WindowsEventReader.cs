@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Win32.SafeHandles;
 
@@ -79,9 +80,11 @@ internal static class WindowsEventReader
                     ownedHandles[index] = handle;
                     handles[index] = IntPtr.Zero;
                     var row = renderer.Render(handle, filePath ? channel : null);
-                    var details = userRenderer.TryRender(handle);
+                    string? details;
+                    try { details = userRenderer.TryRender(handle); }
+                    catch (Exception exception) when (exception is not OperationCanceledException) { details = null; }
                     var xml = details is null || includeXml ? RenderXml(handle) : "";
-                    row = details is null ? AddDetails(row, xml) : row with { Details = details };
+                    row = details is null ? TryAddDetails(row, xml) : row with { Details = details };
                     if (includeXml)
                         row = row with { Xml = xml };
                     batch[index] = messageFormatter is null ? row : AddMessage(row, messageFormatter.Format(handle, row));
@@ -150,8 +153,7 @@ internal static class WindowsEventReader
         if (row.Xml.Length > 0)
             return row.Xml;
 
-        var xpath = $"*[System[EventRecordID={row.RecordId}]]";
-        using var query = EvtQuery(IntPtr.Zero, row.LogFilePath ?? row.Channel, xpath,
+        using var query = EvtQuery(IntPtr.Zero, row.LogFilePath ?? row.Channel, RecordXPath(row),
             row.LogFilePath is null ? EvtQueryChannelPath : EvtQueryFilePath);
         if (query.IsInvalid)
             return row.Xml;
@@ -164,13 +166,30 @@ internal static class WindowsEventReader
         return RenderXml(handle);
     }
 
+    // Record IDs repeat across channels in a merged .evtx, so file lookups also match the channel and provider.
+    internal static string RecordXPath(EventRow row)
+    {
+        var conditions = $"EventRecordID={row.RecordId}";
+        if (row.LogFilePath is not null)
+        {
+            if (XPathLiteral(row.Channel) is { } channel)
+                conditions += $" and Channel={channel}";
+            if (XPathLiteral(row.Provider) is { } provider)
+                conditions += $" and Provider[@Name={provider}]";
+        }
+        return $"*[System[{conditions}]]";
+    }
+
+    private static string? XPathLiteral(string value) =>
+        string.IsNullOrEmpty(value) ? null : !value.Contains('\'') ? $"'{value}'" : !value.Contains('"') ? $"\"{value}\"" : null;
+
     internal sealed class MessageFormatter : IDisposable
     {
         private const int PreloadChunkSize = 1000;
         // A gap this small costs less to read through than one extra EvtQuery, which scans the log.
         private const long PreloadMaximumGap = 64;
         private readonly Dictionary<(string Provider, string? File), EventHandle?> _metadata = [];
-        private Dictionary<(string Source, long RecordId), (string Message, string Xml)> _preloaded = [];
+        private Dictionary<(string Source, string Channel, long RecordId), (string Message, string Xml)> _preloaded = [];
 
         internal string Format(EventRow row) => ReadContent(row, includeXml: false).Message;
 
@@ -183,10 +202,10 @@ internal static class WindowsEventReader
                 return chunk;
             });
 
-        private static Dictionary<(string Source, long RecordId), (string Message, string Xml)> ReadRanges(
+        private static Dictionary<(string Source, string Channel, long RecordId), (string Message, string Xml)> ReadRanges(
             IEnumerable<EventRow> rows, bool includeXml, CancellationToken cancellationToken)
         {
-            var contents = new Dictionary<(string Source, long RecordId), (string Message, string Xml)>();
+            var contents = new Dictionary<(string Source, string Channel, long RecordId), (string Message, string Xml)>();
             foreach (var source in rows.Where(row => row.Message is null || includeXml && row.Xml.Length == 0)
                          .GroupBy(row => (Path: row.LogFilePath ?? row.Channel, IsFile: row.LogFilePath is not null)))
             {
@@ -200,7 +219,7 @@ internal static class WindowsEventReader
                     {
                         foreach (var row in Read(source.Key.Path, $"*[System[EventRecordID >= {ids[start]} and EventRecordID <= {ids[end]}]]",
                                      cancellationToken, filePath: source.Key.IsFile, includeMessage: true, includeXml: includeXml))
-                            contents[(source.Key.Path, row.RecordId)] = (row.Message ?? row.Details, row.Xml);
+                            contents[(source.Key.Path, row.Channel, row.RecordId)] = (row.Message ?? row.Details, row.Xml);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
@@ -216,11 +235,10 @@ internal static class WindowsEventReader
         {
             if (row.Message is not null && (!includeXml || row.Xml.Length > 0))
                 return (row.Message, row.Xml);
-            if (_preloaded.TryGetValue((row.LogFilePath ?? row.Channel, row.RecordId), out var preloaded))
+            if (_preloaded.TryGetValue((row.LogFilePath ?? row.Channel, row.Channel, row.RecordId), out var preloaded))
                 return preloaded;
 
-            var xpath = $"*[System[EventRecordID={row.RecordId}]]";
-            using var query = EvtQuery(IntPtr.Zero, row.LogFilePath ?? row.Channel, xpath, row.LogFilePath is null ? EvtQueryChannelPath : EvtQueryFilePath);
+            using var query = EvtQuery(IntPtr.Zero, row.LogFilePath ?? row.Channel, RecordXPath(row), row.LogFilePath is null ? EvtQueryChannelPath : EvtQueryFilePath);
             if (query.IsInvalid)
                 return (row.Message ?? row.Details, row.Xml);
 
@@ -294,9 +312,23 @@ internal static class WindowsEventReader
         }
     }
 
+    // One unreadable event keeps the rest of its channel: it is listed with empty details instead of failing the query.
+    private static EventRow TryAddDetails(EventRow row, string xml)
+    {
+        try { return AddDetails(row, xml); }
+        catch (Exception exception) when (exception is XmlException or InvalidDataException) { return row with { Details = "" }; }
+    }
+
+    // Event XML can carry control characters that strict XML parsing rejects.
+    internal static XDocument ParseEventXml(string xml)
+    {
+        using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { CheckCharacters = false });
+        return XDocument.Load(reader);
+    }
+
     private static EventRow AddDetails(EventRow row, string xml)
     {
-        var root = XDocument.Parse(xml).Root ?? throw new InvalidDataException(Localization.Text("EmptyEventXml"));
+        var root = ParseEventXml(xml).Root ?? throw new InvalidDataException(Localization.Text("EmptyEventXml"));
         var details = string.Join(Environment.NewLine,
             root.Descendants().Where(element => !element.HasElements &&
                     element.Ancestors().Any(ancestor => ancestor.Name.LocalName is "EventData" or "UserData"))

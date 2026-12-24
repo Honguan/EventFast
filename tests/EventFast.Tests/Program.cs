@@ -39,7 +39,8 @@ var tests = new (string Name, Action Run)[]
     ("XLSX locked-file safety", TestLockedExport),
     ("XLSX disk-full safety", TestDiskFullExport),
     ("XLSX cancellation safety", TestCancelledExport),
-    ("Unicode and long values", TestUnicode)
+    ("Unicode and long values", TestUnicode),
+    ("Record lookup, XML and grouping robustness", TestRobustness)
 };
 
 foreach (var test in tests)
@@ -267,6 +268,13 @@ static void TestLocalization()
         Assert(AppLocalization.LoadLanguage(path) == "en");
         File.WriteAllText(path, "{\"Language\":123}");
         Assert(AppLocalization.LoadLanguage(path) == "en");
+        Assert(AppLocalization.LoadLayout(path) is null);
+        AppLocalization.SaveLanguage(path, "zh-TW");
+        var layout = new WindowLayout(1000, 700, true, 1.5, 2.5, 300);
+        AppLocalization.SaveLayout(path, layout);
+        Assert(AppLocalization.LoadLanguage(path) == "zh-TW" && AppLocalization.LoadLayout(path) == layout);
+        AppLocalization.SaveLanguage(path, "en");
+        Assert(AppLocalization.LoadLayout(path) == layout);
     });
     AppLocalization.UseLanguage("zh-TW");
     var disk = Row(153, "disk", "retry");
@@ -462,6 +470,23 @@ static void TestProblemSearchUrl()
     Assert(uri.Scheme == Uri.UriSchemeHttps && uri.Host == "www.google.com" && uri.Query.Contains("%26") &&
            query.Contains("A&B Provider") && query.Contains("Event ID 17") && query.Contains("Warning") &&
            query.Contains("0xC0000005") && query.Contains("possible causes fix") && !query.Contains("do-not-send"));
+}
+
+static void TestRobustness()
+{
+    var live = Row(5, "disk", "retry");
+    Assert(WindowsEventReader.RecordXPath(live) == "*[System[EventRecordID=5]]");
+    var file = live with { LogFilePath = @"C:\\Logs\\merged.evtx", Provider = "O'Brien" };
+    Assert(WindowsEventReader.RecordXPath(file) == "*[System[EventRecordID=5 and Channel='System' and Provider[@Name=\"O'Brien\"]]]");
+
+    var nodes = MainWindow.ParseXmlTree("<Event><EventData><Data>a&#x1;b</Data></EventData></Event>");
+    Assert(nodes.Count == 1 && nodes[0].Header == "Event");
+
+    var groups = ProblemGrouping.Group([
+        Row(41, "Microsoft-Windows-Kernel-Power", "159\n0\n0"),
+        Row(41, "Microsoft-Windows-Kernel-Power", "209\n0\n0"),
+        Row(41, "Microsoft-Windows-Kernel-Power", "159\n0\n0")]);
+    Assert(groups.Count == 2 && groups.Sum(group => group.Count) == 3);
 }
 
 static void TestParsedXmlTree()
@@ -822,7 +847,7 @@ static void TestUiQueryCompletion()
             Assert(detailsTabs.Items.Count == 2 &&
                    detailsTabs.Items[0] == eventContentTab && detailsTabs.Items[1] == parsedXmlTab &&
                    detailsBox.Parent is Grid contentGrid && contentGrid.ColumnDefinitions.Count == 0 &&
-                   !copyXmlButton.IsEnabled && occurrencesHeader.Text == "Group Events (2)" &&
+                   !copyXmlButton.IsEnabled && occurrencesHeader.Text == "Occurrences (2)" &&
                    ((ComboBoxItem)timeBox.SelectedItem).Content.ToString() == "Last 48 hours" &&
                    searchBox.ReadLocalValue(Control.BorderBrushProperty) == DependencyProperty.UnsetValue && timeBox.ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue && levelBox.ReadLocalValue(Control.BorderBrushProperty) == DependencyProperty.UnsetValue &&
                    systemBox.ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue && applicationBox.ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue &&
@@ -849,14 +874,28 @@ static void TestUiQueryCompletion()
             Assert(applicationBox.ReadLocalValue(Control.BorderBrushProperty) == DependencyProperty.UnsetValue && activeFiltersText.Text.Contains("Channels: System"));
             applicationBox.IsChecked = true;
             window.ApplyLanguage("zh-TW", persist: false);
-            Assert(searchButton.Content.ToString() == "搜尋" && occurrencesHeader.Text == "群組事件 (2)" &&
+            Assert(searchButton.Content.ToString() == "搜尋" && occurrencesHeader.Text == "發生紀錄 (2)" &&
                    eventsGrid.SelectedItem is ProblemGroup &&
                    occurrencesGrid.Items.Count == 2 && detailsTabs.SelectedIndex == 0 &&
                    ((ComboBoxItem)timeBox.SelectedItem).Content.ToString() == "最近 48 小時" && timeBox.ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue &&
                    activeFiltersText.Text.StartsWith("啟用篩選：") && activeFiltersText.Text.Contains("最近 48 小時"));
             window.ApplyLanguage("en", persist: false);
-            Assert(searchButton.Content.ToString() == "Search" && occurrencesHeader.Text == "Group Events (2)" &&
+            Assert(searchButton.Content.ToString() == "Search" && occurrencesHeader.Text == "Occurrences (2)" &&
                    eventsGrid.SelectedItem is ProblemGroup && ((ComboBoxItem)timeBox.SelectedItem).Content.ToString() == "Last 48 hours");
+            var expandButton = (Button)window.FindName("ExpandButton");
+            window.SetContentExpanded(true);
+            Assert(((FrameworkElement)window.FindName("FilterCard")).Visibility == Visibility.Collapsed &&
+                   ((FrameworkElement)window.FindName("ResultsPanel")).Visibility == Visibility.Collapsed &&
+                   expandButton.Content.ToString() == "Restore");
+            window.SetContentExpanded(false);
+            Assert(((FrameworkElement)window.FindName("FilterCard")).Visibility == Visibility.Visible &&
+                   ((RowDefinition)window.FindName("ResultsRow")).Height == new GridLength(2, GridUnitType.Star) &&
+                   expandButton.Content.ToString() == "Expand");
+            detailsBox.Text = "alpha beta alpha";
+            detailsBox.Select(0, 0);
+            ((TextBox)window.FindName("FindBox")).Text = "ALPHA";
+            Assert(window.FindNext(false) && detailsBox.SelectionStart == 0 && window.FindNext(false) && detailsBox.SelectionStart == 11 &&
+                   window.FindNext(true) && detailsBox.SelectionStart == 0);
             var quickWindow = new MainWindow(new(Quick: "whea"));
             var quickPanel = (WrapPanel)quickWindow.FindName("QuickFilterPanel");
             var wheaButton = quickPanel.Children.OfType<Button>().Single(button => button.Tag.ToString() == "whea");

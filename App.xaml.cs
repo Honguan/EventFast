@@ -27,7 +27,9 @@ public partial class App : Application
 
         try
         {
-            new MainWindow(StartupOptions.Parse(e.Args)).Show();
+            var window = new MainWindow(StartupOptions.Parse(e.Args));
+            window.RestoreLayout();
+            window.Show();
         }
         catch (ArgumentException exception)
         {

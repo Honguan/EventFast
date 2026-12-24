@@ -25,7 +25,7 @@ EventFast.exe C:\Logs\system.evtx
 
 Select a problem to inspect each occurrence and complete message; use the dedicated **Parsed XML** tab for structured event XML. Use **Export Excel** to create problem-summary and complete-event worksheets.
 
-EventFast also provides **Open EVTX** (Ctrl+O), **Local logs**, **Refresh** (F5), and **Reset**. Selecting a problem or an occurrence shows its event content beside the occurrence list. Drag the divider to resize the details pane. Use Ctrl/Shift to select multiple problems, then export **Selected problems**. **Scanned events** remains limited by the current source, time, severity, and native filters.
+EventFast also provides **Open EVTX** (Ctrl+O), **Local logs**, **Refresh** (F5), and **Reset**. Selecting a problem or an occurrence shows its event content beside the occurrence list. Drag the divider to resize the details pane, or use **Expand** to show only the event content (Esc restores). With the content focused, Ctrl+F finds text and Ctrl+wheel or Ctrl +/− changes the text size. The window size and pane sizes are remembered. Live logs are re-read on every search; an opened EVTX file reuses results for 2 minutes. Use Ctrl/Shift to select multiple problems, then export **Selected problems**. **Scanned events** remains limited by the current source, time, severity, and native filters.
 
 ## Language setting
 

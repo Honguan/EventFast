@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows.Data;
 using System.Windows.Markup;
 
@@ -30,7 +31,7 @@ public sealed class Localization : INotifyPropertyChanged
         ["Last3Days"] = "Last 3 days", ["Last7Days"] = "Last 7 days", ["Last30Days"] = "Last 30 days",
         ["Custom"] = "Custom", ["AllTime"] = "All time", ["To"] = "to", ["Level"] = "Level:",
         ["CriticalOnly"] = "Critical only", ["ErrorsAndAbove"] = "Errors and above", ["WarningsAndAbove"] = "Warnings and above", ["All"] = "All",
-        ["RestartAdmin"] = "Restart as administrator", ["Sort"] = "Sort:", ["ExportLabel"] = "Export:",["Default"] = "Default", ["Latest"] = "Latest",
+        ["RestartAdmin"] = "Restart as administrator", ["Sort"] = "Sort:", ["ExportLabel"] = "Export:",["Default"] = "Severity first", ["Latest"] = "Latest",
         ["Oldest"] = "Oldest", ["MostFrequent"] = "Most frequent", ["Language"] = "Language:",
         ["QuickFilters"] = "Quick filters", ["QuickAll"] = "All problems",["QuickSystem"] = "System errors", ["QuickCrash"] = "Application crashes",
         ["QuickDisk"] = "Disk / SSD / NVMe", ["QuickNtfs"] = "NTFS / file system", ["QuickUsb"] = "USB / USB-C / UCSI",
@@ -39,8 +40,8 @@ public sealed class Localization : INotifyPropertyChanged
         ["ActiveFilters"] = "Active filters: {0}", ["FilterKeyword"] = "Keyword: {0}", ["FilterProvider"] = "Provider: {0}",
         ["FilterChannels"] = "Channels: {0}", ["FilterSort"] = "Sort: {0}",
         ["SearchPossibleCauses"] = "Search possible causes", ["EventId"] = "Event ID", ["ColumnSeverity"] = "Severity", ["ColumnProblem"] = "Problem",
-        ["ColumnCount"] = "Count", ["ColumnSource"] = "Source", ["ColumnLastSeen"] = "Last seen",
-        ["ProblemDetails"] = "Problem details", ["GroupedEvents"] = "Group Events", ["ColumnTime"] = "Time",
+        ["ColumnCount"] = "Count", ["ColumnLastSeen"] = "Last seen",
+        ["GroupedEvents"] = "Occurrences", ["ColumnTime"] = "Time",
         ["EventContent"] = "Event content", ["CopyProblem"] = "Copy problem", ["CopyFull"] = "Copy full content", ["CopyXml"] = "Copy XML",
         ["ParsedXml"] = "Parsed XML", ["ParseXmlFailed"] = "Could not parse XML: {0}",
         ["LevelCritical"] = "Critical", ["LevelError"] = "Error", ["LevelWarning"] = "Warning",
@@ -66,8 +67,8 @@ public sealed class Localization : INotifyPropertyChanged
         ["DiskFull"] = "Not enough disk space. Excel export failed.", ["ExportFailed"] = "Export failed: {0}",
         ["ExcelProblemSheet"] = "Problem summary", ["ExcelEventsSheet"] = "Complete events",
         ["ExcelMessage"] = "Message", ["ExcelXml"] = "XML", ["ExcelRowLimit"] = "The event count exceeds the Excel worksheet limit.",
-        ["GroupedEventsCount"] = "Group Events ({0:N0})", ["BrowserFailed"] = "Could not open the browser: {0}",
-        ["CauseSearchSuffix"] = "Windows possible causes fix", ["SearchCauses"] = "Search causes", ["SelectProblemHint"] = "Select a problem above to read its event content here.", ["LoadingDetails"] = "Loading the complete event message…",
+        ["GroupedEventsCount"] = "Occurrences ({0:N0})", ["BrowserFailed"] = "Could not open the browser: {0}",
+        ["CauseSearchSuffix"] = "Windows possible causes fix", ["SearchCauses"] = "Search causes", ["ExpandContent"] = "Expand", ["RestoreContent"] = "Restore", ["ExpandTip"] = "Show only the event content (Esc restores)", ["FindInContent"] = "Find in content", ["FindNext"] = "Next", ["FindNotFound"] = "Not found", ["CloseFind"] = "Close find", ["SelectProblemHint"] = "Select a problem above to read its event content here.", ["LoadingDetails"] = "Loading the complete event message…",
         ["LoadDetailsFailed"] = "Could not load the complete event: {0}", ["SummaryHeading"] = "[Problem summary]",
         ["Occurrences"] = "Occurrences", ["FirstSeen"] = "First seen", ["LastSeen"] = "Last seen",
         ["EventInfoHeading"] = "[Event information]", ["EventMessageHeading"] = "[Event message]",
@@ -111,17 +112,17 @@ public sealed class Localization : INotifyPropertyChanged
         ["Last3Days"] = "最近 3 天", ["Last7Days"] = "最近 7 天", ["Last30Days"] = "最近 30 天",
         ["Custom"] = "自訂", ["AllTime"] = "全部時間", ["To"] = "至", ["Level"] = "等級：",
         ["CriticalOnly"] = "只看嚴重", ["ErrorsAndAbove"] = "錯誤以上", ["WarningsAndAbove"] = "警告以上", ["All"] = "全部",
-        ["RestartAdmin"] = "以系統管理員重新啟動", ["Sort"] = "排序：", ["ExportLabel"] = "匯出：",["Default"] = "預設", ["Latest"] = "最新",
+        ["RestartAdmin"] = "以系統管理員重新啟動", ["Sort"] = "排序：", ["ExportLabel"] = "匯出：",["Default"] = "嚴重度優先", ["Latest"] = "最新",
         ["Oldest"] = "最舊", ["MostFrequent"] = "最頻繁", ["Language"] = "語言：",
         ["QuickFilters"] = "快捷條件", ["QuickAll"] = "全部問題",["QuickSystem"] = "系統錯誤", ["QuickCrash"] = "程式崩潰",
         ["QuickDisk"] = "磁碟 / SSD / NVMe", ["QuickNtfs"] = "NTFS / 檔案系統", ["QuickUsb"] = "USB / USB-C / UCSI",
         ["QuickDevice"] = "裝置 / Kernel-PnP", ["QuickDriver"] = "驅動程式", ["QuickWhea"] = "硬體 / WHEA",
         ["QuickNetwork"] = "網路", ["QuickUpdate"] = "Windows Update", ["QuickPower"] = "電源 / 異常關機",
-        ["ActiveFilters"] = "啟用篩選：{0}", ["FilterKeyword"] = "關鍵字：{0}", ["FilterProvider"] = "Provider：{0}",
-        ["FilterChannels"] = "Channel：{0}", ["FilterSort"] = "排序：{0}",
+        ["ActiveFilters"] = "啟用篩選：{0}", ["FilterKeyword"] = "關鍵字：{0}", ["FilterProvider"] = "來源：{0}",
+        ["FilterChannels"] = "記錄檔：{0}", ["FilterSort"] = "排序：{0}",
         ["SearchPossibleCauses"] = "使用搜尋引擎查詢可能原因", ["EventId"] = "Event ID", ["ColumnSeverity"] = "等級", ["ColumnProblem"] = "問題",
-        ["ColumnCount"] = "次數", ["ColumnSource"] = "來源", ["ColumnLastSeen"] = "最後發生",
-        ["ProblemDetails"] = "問題詳細資料", ["GroupedEvents"] = "群組事件", ["ColumnTime"] = "時間",
+        ["ColumnCount"] = "次數", ["ColumnLastSeen"] = "最後發生",
+        ["GroupedEvents"] = "發生紀錄", ["ColumnTime"] = "時間",
         ["EventContent"] = "事件內容", ["CopyProblem"] = "複製問題", ["CopyFull"] = "複製完整內容", ["CopyXml"] = "複製 XML",
         ["ParsedXml"] = "解析 XML", ["ParseXmlFailed"] = "無法解析 XML：{0}",
         ["LevelCritical"] = "嚴重", ["LevelError"] = "錯誤", ["LevelWarning"] = "警告",
@@ -147,12 +148,12 @@ public sealed class Localization : INotifyPropertyChanged
         ["DiskFull"] = "磁碟空間不足，Excel 匯出失敗。", ["ExportFailed"] = "匯出失敗：{0}",
         ["ExcelProblemSheet"] = "問題摘要", ["ExcelEventsSheet"] = "完整事件",
         ["ExcelMessage"] = "訊息", ["ExcelXml"] = "XML", ["ExcelRowLimit"] = "事件數量超過單一 Excel 工作表上限。",
-        ["GroupedEventsCount"] = "群組事件 ({0:N0})", ["BrowserFailed"] = "無法開啟瀏覽器：{0}",
-        ["CauseSearchSuffix"] = "Windows 可能原因 修正", ["SearchCauses"] = "搜尋原因", ["SelectProblemHint"] = "在上方選取問題，這裡會顯示事件內容。", ["LoadingDetails"] = "正在載入完整事件訊息…",
+        ["GroupedEventsCount"] = "發生紀錄 ({0:N0})", ["BrowserFailed"] = "無法開啟瀏覽器：{0}",
+        ["CauseSearchSuffix"] = "Windows 可能原因 修正", ["SearchCauses"] = "搜尋原因", ["ExpandContent"] = "展開內容", ["RestoreContent"] = "還原版面", ["ExpandTip"] = "只顯示事件內容（Esc 還原）", ["FindInContent"] = "在內容中尋找", ["FindNext"] = "下一個", ["FindNotFound"] = "找不到", ["CloseFind"] = "關閉尋找", ["SelectProblemHint"] = "在上方選取問題，這裡會顯示事件內容。", ["LoadingDetails"] = "正在載入完整事件訊息…",
         ["LoadDetailsFailed"] = "無法載入完整事件：{0}", ["SummaryHeading"] = "【問題摘要】",
         ["Occurrences"] = "發生次數", ["FirstSeen"] = "首次發生", ["LastSeen"] = "最後發生",
         ["EventInfoHeading"] = "【事件資訊】", ["EventMessageHeading"] = "【事件訊息】",
-        ["Count"] = "次數", ["Provider"] = "Provider", ["Channel"] = "Channel", ["Computer"] = "Computer", ["RecordId"] = "Record ID",
+        ["Count"] = "次數", ["Provider"] = "來源", ["Channel"] = "記錄檔", ["Computer"] = "電腦", ["RecordId"] = "記錄識別碼",
         ["LanguageChanged"] = "語言已變更。",
         ["HoursTooLarge"] = "--hours 數值過大。", ["EventIdRange"] = "--event-id 必須介於 1 到 65535。",
         ["LevelRange"] = "--level 必須介於 0 到 3。", ["ChannelRange"] = "--channel 僅支援 System 或 Application。",
@@ -210,10 +211,33 @@ public sealed class Localization : INotifyPropertyChanged
         }
     }
 
-    internal static void SaveLanguage(string path, string language)
+    internal static void SaveLanguage(string path, string language) => UpdateSettings(path, settings => settings["Language"] = Normalize(language));
+
+    internal static WindowLayout? LoadLayout(string path)
     {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.GetProperty("Layout").Deserialize<WindowLayout>();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    internal static void SaveLayout(string path, WindowLayout layout) =>
+        UpdateSettings(path, settings => settings["Layout"] = JsonSerializer.SerializeToNode(layout));
+
+    // Each setting is written into the existing file so saving one keeps the others.
+    private static void UpdateSettings(string path, Action<JsonObject> update)
+    {
+        JsonObject settings;
+        try { settings = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? []; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) { settings = []; }
+        update(settings);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(new { Language = Normalize(language) }));
+        File.WriteAllText(path, settings.ToJsonString());
     }
 
     private void ChangeLanguage(string language, bool persist)
@@ -230,6 +254,8 @@ public sealed class Localization : INotifyPropertyChanged
 
     private static string Normalize(string? language) => language == "zh-TW" ? "zh-TW" : "en";
 }
+
+internal sealed record WindowLayout(double Width, double Height, bool Maximized, double ResultsWeight, double DetailsWeight, double OccurrencesWidth);
 
 [MarkupExtensionReturnType(typeof(object))]
 public sealed class LocExtension(string key) : MarkupExtension

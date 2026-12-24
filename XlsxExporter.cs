@@ -11,6 +11,7 @@ namespace EventFast;
 internal static class XlsxExporter
 {
     private const string Spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    internal const int MaximumRows = 1_048_575;
     private const string Relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
     internal static void Export(string path, IReadOnlyList<ProblemGroup> groups, IEnumerable<EventRow> events,
@@ -67,7 +68,7 @@ internal static class XlsxExporter
         foreach (var row in rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (rowNumber > 1_048_576)
+            if (rowNumber > MaximumRows + 1)
                 throw new InvalidOperationException(Localization.Text("ExcelRowLimit", language));
             WriteRow(writer, rowNumber++, row);
         }

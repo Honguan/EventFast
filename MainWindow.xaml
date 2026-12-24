@@ -22,7 +22,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="#5E6AD2" /></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="#5E6AD2" /><Setter TargetName="Chrome" Property="BorderThickness" Value="2" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="#1F2560" /><Setter TargetName="Chrome" Property="BorderThickness" Value="2" /></Trigger>
                             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.75" /></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
                         </ControlTemplate.Triggers>
@@ -99,8 +99,8 @@
     <Grid Margin="16" SizeChanged="Layout_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-            <RowDefinition Height="2*" MinHeight="140" /><RowDefinition Height="8" />
-            <RowDefinition Height="3*" MinHeight="145" /><RowDefinition Height="Auto" />
+            <RowDefinition x:Name="ResultsRow" Height="2*" MinHeight="140" /><RowDefinition Height="8" />
+            <RowDefinition x:Name="DetailsRow" Height="3*" MinHeight="145" /><RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,12">
             <WrapPanel x:Name="SourceControls" DockPanel.Dock="Right" VerticalAlignment="Center">
@@ -115,7 +115,7 @@
                 <TextBlock x:Name="SourceText" Text="{local:Loc LocalLogs}" Foreground="#666D80" TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </DockPanel>
-        <Border Grid.Row="1" Background="White" BorderBrush="#DDE0E8" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+        <Border x:Name="FilterCard" Grid.Row="1" Background="White" BorderBrush="#DDE0E8" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
             <ScrollViewer x:Name="FilterScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="210">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
@@ -183,7 +183,7 @@
                 </StackPanel>
             </ScrollViewer>
         </Border>
-        <Grid Grid.Row="2">
+        <Grid x:Name="ResultsPanel" Grid.Row="2">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
             <WrapPanel Margin="0,0,0,8">
                 <TextBlock Text="{local:Loc Results}" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Margin="0,0,16,0" />
@@ -191,7 +191,7 @@
                 <ComboBox x:Name="SortBox" Width="125" SelectedIndex="0" AutomationProperties.Name="{local:Loc Sort}" SelectionChanged="Sort_Changed" Margin="0,0,16,0">
                     <ComboBoxItem Tag="default" Content="{local:Loc Default}" /><ComboBoxItem Tag="latest" Content="{local:Loc Latest}" />
                     <ComboBoxItem Tag="oldest" Content="{local:Loc Oldest}" /><ComboBoxItem Tag="frequent" Content="{local:Loc MostFrequent}" />
-                    <ComboBoxItem Tag="eventId" Content="{local:Loc EventId}" /><ComboBoxItem Tag="provider" Content="Provider" />
+                    <ComboBoxItem Tag="eventId" Content="{local:Loc EventId}" /><ComboBoxItem Tag="provider" Content="{local:Loc Provider}" />
                 </ComboBox>
                 <TextBlock Text="{local:Loc ExportLabel}" VerticalAlignment="Center" Margin="0,0,4,0" />
                 <ComboBox x:Name="ExportScopeBox" Width="170" SelectedIndex="0" AutomationProperties.Name="{local:Loc ExportScope}" Margin="0,0,8,0">
@@ -200,7 +200,7 @@
                 <CheckBox x:Name="IncludeXmlBox" Content="{local:Loc IncludeXml}" VerticalAlignment="Center" Checked="Filter_Changed" Unchecked="Filter_Changed" Margin="0,0,8,0" />
                 <Button x:Name="ExportButton" Content="{local:Loc ExportExcel}" IsEnabled="False" Click="Export_Click" ToolTip="Ctrl+E" />
             </WrapPanel>
-        <DataGrid x:Name="EventsGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False"
+        <DataGrid x:Name="EventsGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False" AutomationProperties.Name="{local:Loc Results}"
                   EnableRowVirtualization="True" EnableColumnVirtualization="True"
                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                   SelectionChanged="EventsGrid_SelectionChanged" MouseDoubleClick="EventsGrid_MouseDoubleClick"
@@ -230,7 +230,7 @@
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="{local:Loc ColumnCount}" Binding="{Binding Count}" Width="70" ElementStyle="{StaticResource NumberText}" HeaderStyle="{StaticResource NumberHeader}" />
                 <DataGridTextColumn Header="{local:Loc EventId}" Binding="{Binding EventId}" Width="85" ElementStyle="{StaticResource NumberText}" HeaderStyle="{StaticResource NumberHeader}" />
-                <DataGridTextColumn Header="{local:Loc ColumnSource}" Binding="{Binding Provider}" Width="2*" MinWidth="170" ElementStyle="{StaticResource TableText}" />
+                <DataGridTextColumn Header="{local:Loc Provider}" Binding="{Binding Provider}" Width="2*" MinWidth="170" ElementStyle="{StaticResource TableText}" />
                 <DataGridTextColumn Header="{local:Loc ColumnLastSeen}" Binding="{Binding LastSeen, StringFormat=yyyy-MM-dd HH:mm:ss}" Width="160" />
             </DataGrid.Columns>
         </DataGrid>
@@ -241,7 +241,7 @@
                 <TextBlock x:Name="EmptyStateText" Text="{local:Loc ReadyHint}" Foreground="#666D80" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480" Margin="20,8" />
             </Border>
         </Grid>
-        <GridSplitter Grid.Row="3" Height="8" HorizontalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="Transparent" ShowsPreview="True" AutomationProperties.Name="{local:Loc ResizeDetails}" />
+        <GridSplitter x:Name="ResultsSplitter" Grid.Row="3" Height="8" HorizontalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="Transparent" ShowsPreview="True" AutomationProperties.Name="{local:Loc ResizeDetails}" />
         <Border Grid.Row="4" Background="White" BorderBrush="#DDE0E8" BorderThickness="1" CornerRadius="8" Padding="12,10,12,12">
             <DockPanel>
             <Grid>
@@ -259,14 +259,43 @@
                 </DataGrid>
             </DockPanel>
             <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="{local:Loc ResizeDetails}" />
-            <TabControl x:Name="DetailsTabs" Grid.Column="2" BorderThickness="0,1,0,0" BorderBrush="#E7E9F0" Background="Transparent" Padding="0">
+            <TabControl x:Name="DetailsTabs" Grid.Column="2">
+                <TabControl.Template>
+                    <ControlTemplate TargetType="TabControl">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" BorderBrush="#E7E9F0" BorderThickness="0,0,0,1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TabPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" />
+                                    <ContentPresenter Grid.Column="1" Content="{TemplateBinding Tag}" VerticalAlignment="Center" Margin="8,0,0,4" />
+                                </Grid>
+                            </Border>
+                            <ContentPresenter ContentSource="SelectedContent" />
+                        </DockPanel>
+                    </ControlTemplate>
+                </TabControl.Template>
+                <TabControl.Tag>
+                    <WrapPanel HorizontalAlignment="Right">
+                        <Button x:Name="ExpandButton" Content="{local:Loc ExpandContent}" ToolTip="{local:Loc ExpandTip}" Click="ExpandContent_Click" Margin="0,2,6,0" Padding="8,3" MinHeight="28" />
+                        <Button Content="{local:Loc CopyProblem}" Click="CopyProblem_Click" Margin="0,2,6,0" Padding="8,3" MinHeight="28" />
+                        <Button x:Name="CopyFullButton" Content="{local:Loc CopyFull}" Click="CopyFull_Click" IsEnabled="False" Margin="0,2,6,0" Padding="8,3" MinHeight="28" />
+                        <Button Content="{local:Loc SearchCauses}" ToolTip="{local:Loc SearchPossibleCauses}" AutomationProperties.Name="{local:Loc SearchPossibleCauses}" Click="SearchSelectedEventOnline_Click" Margin="0,2,0,0" Padding="8,3" MinHeight="28" />
+                    </WrapPanel>
+                </TabControl.Tag>
                 <TabItem x:Name="EventContentTab" Header="{local:Loc EventContent}">
                     <Grid Margin="0,8,0,0">
-                        <TextBox x:Name="DetailsBox" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <DockPanel x:Name="FindBar" Visibility="Collapsed" Margin="0,0,0,6">
+                            <Button DockPanel.Dock="Right" Content="✕" ToolTip="{local:Loc CloseFind}" AutomationProperties.Name="{local:Loc CloseFind}" Click="CloseFind_Click" Margin="6,0,0,0" Padding="8,2" MinHeight="28" />
+                            <Button DockPanel.Dock="Right" Content="{local:Loc FindNext}" ToolTip="Enter / Shift+Enter" Click="FindNext_Click" Margin="6,0,0,0" Padding="8,2" MinHeight="28" />
+                            <TextBlock x:Name="FindStatus" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#A1260D" Margin="6,0,0,0" />
+                            <TextBox x:Name="FindBox" MinHeight="28" AutomationProperties.Name="{local:Loc FindInContent}" ToolTip="{local:Loc FindInContent}" />
+                        </DockPanel>
+                        <TextBox x:Name="DetailsBox" Grid.Row="1" PreviewMouseWheel="DetailsBox_PreviewMouseWheel" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
                                  Padding="12" FontFamily="Microsoft JhengHei UI" FontSize="14" TextBlock.LineHeight="22"
                                  Background="White" BorderBrush="#E7E9F0" AutomationProperties.Name="{local:Loc EventContent}"
                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
-                        <TextBlock Text="{local:Loc SelectProblemHint}" IsHitTestVisible="False" Foreground="#666D80" TextWrapping="Wrap" TextAlignment="Center"
+                        <TextBlock Grid.Row="1" Text="{local:Loc SelectProblemHint}" IsHitTestVisible="False" Foreground="#666D80" TextWrapping="Wrap" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,8">
                             <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=DetailsBox}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                         </TextBlock>
@@ -282,7 +311,7 @@
                         <Button x:Name="CopyXmlButton" Content="{local:Loc CopyXml}" Click="CopyXml_Click" IsEnabled="False"
                                 Padding="10,4" HorizontalAlignment="Left" Margin="0,0,0,6" />
                         <TextBlock x:Name="ParsedXmlStatus" Grid.Row="1" TextWrapping="Wrap" Foreground="#A1260D" Margin="0,0,0,6" />
-                        <TreeView x:Name="ParsedXmlTree" Grid.Row="2"
+                        <TreeView x:Name="ParsedXmlTree" Grid.Row="2" AutomationProperties.Name="{local:Loc ParsedXml}"
                                   ScrollViewer.VerticalScrollBarVisibility="Auto"
                                   ScrollViewer.HorizontalScrollBarVisibility="Auto">
                             <TreeView.ItemTemplate>
@@ -299,11 +328,6 @@
                     </Grid>
                 </TabItem>
             </TabControl>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
-                <Button Content="{local:Loc CopyProblem}" Click="CopyProblem_Click" Margin="0,0,6,0" Padding="8,3" MinHeight="28" />
-                <Button x:Name="CopyFullButton" Content="{local:Loc CopyFull}" Click="CopyFull_Click" IsEnabled="False" Margin="0,0,6,0" Padding="8,3" MinHeight="28" />
-                <Button Content="{local:Loc SearchCauses}" ToolTip="{local:Loc SearchPossibleCauses}" AutomationProperties.Name="{local:Loc SearchPossibleCauses}" Click="SearchSelectedEventOnline_Click" Padding="8,3" MinHeight="28" />
-            </StackPanel>
             </Grid>
             </DockPanel>
         </Border>

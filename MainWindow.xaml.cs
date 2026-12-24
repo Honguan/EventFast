@@ -34,6 +34,9 @@ public partial class MainWindow : Window, IDisposable
     private int _detailsLoadVersion;
     private ComboBoxItem? _customHoursItem;
     private bool _changingLanguage;
+    private bool _restoringSelection;
+    private bool _persistLayout;
+    private (GridLength Results, GridLength Details)? _expandedFrom;
     private Func<string>? _operationStatus;
     private string _emptyStateKey = "ReadyHint";
 
@@ -171,9 +174,10 @@ public partial class MainWindow : Window, IDisposable
                 {
                     var key = $"{channel}\n{xpath}";
                     var cacheKey = criteria.Keyword is null ? key : $"{key}\nmessages";
-                    var rows = _cache.GetOrAdd(cacheKey,
-                        () => WindowsEventReader.Read(channel, xpath, token, firstBatch: ShowFirstBatch,
-                            filePath: eventFile is not null, failIfTruncated: true, includeMessage: criteria.Keyword is not null), refresh);
+                    IReadOnlyList<EventRow> Read() => WindowsEventReader.Read(channel, xpath, token, firstBatch: ShowFirstBatch,
+                        filePath: eventFile is not null, failIfTruncated: true, includeMessage: criteria.Keyword is not null);
+                    // Live logs keep changing, so only a saved .evtx reuses earlier results.
+                    var rows = eventFile is null ? Read() : _cache.GetOrAdd(cacheKey, Read, refresh);
                     return (Rows: rows, Error: (string?)null, RequiresAdmin: false);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
@@ -361,6 +365,19 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
+        var scope = ((ComboBoxItem)ExportScopeBox.SelectedItem).Tag.ToString();
+        IReadOnlyList<EventRow> rows = scope switch
+        {
+            "all" => _allRows,
+            "selected" => SelectedExportRows(),
+            _ => _rows
+        };
+        if (rows.Count > XlsxExporter.MaximumRows)
+        {
+            SetOperationStatus(() => Localization.Text("ExcelRowLimit"));
+            return;
+        }
+
         var dialog = new SaveFileDialog
         {
             Filter = Localization.Text("ExcelFilter"),
@@ -380,14 +397,6 @@ public partial class MainWindow : Window, IDisposable
         SetOperationStatus(() => Localization.Text("Exporting"));
         try
         {
-            var scope = ((ComboBoxItem)ExportScopeBox.SelectedItem).Tag.ToString();
-            IReadOnlyList<EventRow> rows = scope switch
-            {
-                "all" => _allRows,
-                "selected" when EventsGrid.SelectedItems.Count > 0 => SelectedExportRows(),
-                "selected" => throw new InvalidOperationException(Localization.Text("SelectProblem")),
-                _ => _rows
-            };
             var currentGroups = _groups;
             var includeXml = IncludeXmlBox.IsChecked == true;
             var exportLanguage = Localization.Instance.CurrentLanguage;
@@ -450,6 +459,10 @@ public partial class MainWindow : Window, IDisposable
             return;
 
         var selected = EventsGrid.SelectedItems.OfType<ProblemGroup>().ToArray();
+        var current = EventsGrid.SelectedItem;
+        _restoringSelection = true;
+        try
+        {
         EventsGrid.ItemsSource = (item.Tag.ToString() switch
         {
             "latest" => _groups.OrderByDescending(group => group.LastSeen),
@@ -459,16 +472,40 @@ public partial class MainWindow : Window, IDisposable
             "provider" => _groups.OrderBy(group => group.Provider),
             _ => _groups.AsEnumerable()
         }).ToArray();
-        foreach (var group in selected.Where(_groups.Contains))
+        var available = _groups.ToHashSet(ReferenceEqualityComparer.Instance);
+        foreach (var group in selected.Where(available.Contains))
             EventsGrid.SelectedItems.Add(group);
+        }
+        finally
+        {
+            _restoringSelection = false;
+        }
+        if (!ReferenceEquals(current, EventsGrid.SelectedItem))
+            EventsGrid_SelectionChanged(EventsGrid, null);
     }
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F && DetailsTabs.IsKeyboardFocusWithin && DetailsTabs.SelectedItem == EventContentTab)
+        {
+            ShowFind();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
         {
             SearchBox.Focus();
             SearchBox.SelectAll();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && FindBox.IsKeyboardFocused)
+        {
+            FindNext(Keyboard.Modifiers == ModifierKeys.Shift);
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && DetailsBox.IsKeyboardFocusWithin &&
+                 e.Key is Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract or Key.D0 or Key.NumPad0)
+        {
+            ZoomDetails(e.Key is Key.OemPlus or Key.Add ? 1 : e.Key is Key.OemMinus or Key.Subtract ? -1 : 0);
             e.Handled = true;
         }
         else if (e.Key == Key.F5)
@@ -515,6 +552,22 @@ public partial class MainWindow : Window, IDisposable
         }
         else if (e.Key == Key.Escape)
         {
+            // An open drop-down closes itself on Esc.
+            if (TimeBox.IsDropDownOpen || LevelBox.IsDropDownOpen || SortBox.IsDropDownOpen || ExportScopeBox.IsDropDownOpen ||
+                LanguageBox.IsDropDownOpen || FromDate.IsDropDownOpen || ToDate.IsDropDownOpen)
+                return;
+            if (FindBar.Visibility == Visibility.Visible && FindBar.IsKeyboardFocusWithin)
+            {
+                CloseFind();
+                e.Handled = true;
+                return;
+            }
+            if (_expandedFrom is not null)
+            {
+                SetContentExpanded(false);
+                e.Handled = true;
+                return;
+            }
             if (_operationCancellation is not null)
             {
                 _operationCancellation.Cancel();
@@ -705,14 +758,15 @@ public partial class MainWindow : Window, IDisposable
         StatusText.ToolTip = null;
         StatusText.Text = _operationStatus?.Invoke() ?? Localization.Text("LanguageChanged");
         UpdateFilterVisuals();
+        UpdateExpandButton();
         SetEmptyState(_emptyStateKey);
         if (_selectedRow is not null && !CopyFullButton.IsEnabled)
             _ = LoadSelectedDetailsAsync(_selectedRow);
     }
 
-    private void EventsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void EventsGrid_SelectionChanged(object sender, SelectionChangedEventArgs? e)
     {
-        if (_changingLanguage)
+        if (_changingLanguage || _restoringSelection)
             return;
 
         _detailsLoadVersion++;
@@ -729,6 +783,7 @@ public partial class MainWindow : Window, IDisposable
             OccurrencesGrid.ItemsSource = group.Events;
             OccurrencesHeader.Text = Localization.Format("GroupedEventsCount", group.Count);
             OccurrencesGrid.SelectedItem = group.Events[^1];
+            OccurrencesGrid.ScrollIntoView(group.Events[^1]);
             ShowOccurrences(group.Count > 1);
         }
         else
@@ -872,7 +927,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal static IReadOnlyList<ParsedXmlNode> ParseXmlTree(string xml)
     {
-        var root = XDocument.Parse(xml).Root ?? throw new InvalidDataException(Localization.Text("EmptyEventXml"));
+        var root = WindowsEventReader.ParseEventXml(xml).Root ?? throw new InvalidDataException(Localization.Text("EmptyEventXml"));
         return [ParseElement(root, true)];
     }
 
@@ -999,6 +1054,132 @@ public partial class MainWindow : Window, IDisposable
         QuickToggleButton.Visibility = _compactLayout ? Visibility.Visible : Visibility.Collapsed;
         QuickFilterPanel.Visibility = !_compactLayout || _quickFiltersExpanded ? Visibility.Visible : Visibility.Collapsed;
         QuickToggleButton.ContentStringFormat = _quickFiltersExpanded ? "{0} ▴" : "{0} ▾";
+    }
+
+    private void ExpandContent_Click(object sender, RoutedEventArgs e) => SetContentExpanded(_expandedFrom is null);
+
+    // Expanded mode hides the filters and the problem list so the event content gets the window's height.
+    internal void SetContentExpanded(bool expanded)
+    {
+        if (expanded == (_expandedFrom is not null))
+            return;
+        if (expanded)
+        {
+            _expandedFrom = (ResultsRow.Height, DetailsRow.Height);
+            ResultsRow.MinHeight = 0;
+            ResultsRow.Height = new GridLength(0);
+            DetailsRow.Height = new GridLength(1, GridUnitType.Star);
+        }
+        else
+        {
+            ResultsRow.Height = _expandedFrom!.Value.Results;
+            DetailsRow.Height = _expandedFrom.Value.Details;
+            ResultsRow.MinHeight = 140;
+            _expandedFrom = null;
+        }
+        var visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        FilterCard.Visibility = ResultsPanel.Visibility = ResultsSplitter.Visibility = visibility;
+        UpdateExpandButton();
+    }
+
+    private void UpdateExpandButton() =>
+        ExpandButton.Content = Localization.Text(_expandedFrom is null ? "ExpandContent" : "RestoreContent");
+
+    private void ShowFind()
+    {
+        FindBar.Visibility = Visibility.Visible;
+        FindStatus.Text = "";
+        if (DetailsBox.SelectionLength is > 0 and < 200)
+            FindBox.Text = DetailsBox.SelectedText;
+        FindBox.Focus();
+        FindBox.SelectAll();
+    }
+
+    private void CloseFind()
+    {
+        FindBar.Visibility = Visibility.Collapsed;
+        DetailsBox.Focus();
+    }
+
+    private void CloseFind_Click(object sender, RoutedEventArgs e) => CloseFind();
+
+    private void FindNext_Click(object sender, RoutedEventArgs e) => FindNext(backward: false);
+
+    internal bool FindNext(bool backward)
+    {
+        var text = DetailsBox.Text;
+        var term = FindBox.Text;
+        if (term.Length == 0 || text.Length == 0)
+            return false;
+        var index = backward
+            ? (DetailsBox.SelectionStart > 0 ? text.LastIndexOf(term, DetailsBox.SelectionStart - 1, StringComparison.CurrentCultureIgnoreCase) : -1)
+            : text.IndexOf(term, Math.Min(DetailsBox.SelectionStart + DetailsBox.SelectionLength, text.Length), StringComparison.CurrentCultureIgnoreCase);
+        if (index < 0)
+            index = backward ? text.LastIndexOf(term, StringComparison.CurrentCultureIgnoreCase) : text.IndexOf(term, StringComparison.CurrentCultureIgnoreCase);
+        FindStatus.Text = index < 0 ? Localization.Text("FindNotFound") : "";
+        if (index < 0)
+            return false;
+        DetailsBox.Select(index, term.Length);
+        DetailsBox.ScrollToLine(DetailsBox.GetLineIndexFromCharacterIndex(index));
+        return true;
+    }
+
+    private void DetailsBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control)
+            return;
+        ZoomDetails(Math.Sign(e.Delta));
+        e.Handled = true;
+    }
+
+    // Ctrl+wheel or Ctrl +/- change the content text size; 0 restores the default 14.
+    private void ZoomDetails(int step)
+    {
+        var size = step == 0 ? 14 : Math.Clamp(DetailsBox.FontSize + step, 10, 28);
+        DetailsBox.FontSize = size;
+        TextBlock.SetLineHeight(DetailsBox, Math.Round(size * 22 / 14));
+    }
+
+    // The main window started by App remembers its size, maximized state and pane sizes; test windows do not.
+    internal void RestoreLayout()
+    {
+        _persistLayout = true;
+        var area = SystemParameters.WorkArea;
+        MinWidth = Math.Min(MinWidth, area.Width);
+        MinHeight = Math.Min(MinHeight, area.Height);
+        var layout = Localization.LoadLayout(Localization.SettingsPath);
+        Width = Math.Clamp(layout?.Width is > 0 and var width ? width : Width, MinWidth, area.Width);
+        Height = Math.Clamp(layout?.Height is > 0 and var height ? height : Height, MinHeight, area.Height);
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (layout is null)
+            return;
+        if (layout.Maximized)
+            WindowState = WindowState.Maximized;
+        if (layout.ResultsWeight is > 0 and < 100 && layout.DetailsWeight is > 0 and < 100)
+        {
+            ResultsRow.Height = new GridLength(layout.ResultsWeight, GridUnitType.Star);
+            DetailsRow.Height = new GridLength(layout.DetailsWeight, GridUnitType.Star);
+        }
+        if (layout.OccurrencesWidth is >= 120 and <= 1000)
+            _occurrencesWidth = new GridLength(layout.OccurrencesWidth);
+    }
+
+    internal WindowLayout CurrentLayout()
+    {
+        var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+        var (results, details) = _expandedFrom ?? (ResultsRow.Height, DetailsRow.Height);
+        var occurrences = OccurrencesPanel.Visibility == Visibility.Visible ? OccurrencesColumn.ActualWidth : _occurrencesWidth.Value;
+        return new WindowLayout(bounds.Width, bounds.Height, WindowState == WindowState.Maximized,
+            results.IsStar ? results.Value : 2, details.IsStar ? details.Value : 3, occurrences);
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel || !_persistLayout)
+            return;
+        try { Localization.SaveLayout(Localization.SettingsPath, CurrentLayout()); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
     }
 
     protected override void OnClosed(EventArgs e)
