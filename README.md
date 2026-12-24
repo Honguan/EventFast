@@ -54,4 +54,4 @@ EventFast processes event data locally, collects no telemetry, and never uploads
 
 ## License
 
-No open-source license has been specified. Redistribution or modification requires the copyright holder's permission.
+[MIT](LICENSE)
