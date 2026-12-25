@@ -103,8 +103,9 @@ if (args.Contains("--integration"))
             var withMessages = WindowsEventReader.Read(channel, $"*[System[EventRecordID={sample.RecordId}]]", CancellationToken.None, 1,
                 firstBatch: batch => messageBatch = batch, includeMessage: true);
             Assert(withMessages.Count == 1 && withMessages[0].RecordId == sample.RecordId &&
-                   (string.IsNullOrWhiteSpace(expectedMessage) || withMessages[0].Details.Contains(expectedMessage, StringComparison.Ordinal)) &&
-                   messageBatch!.Select(row => row.Details).SequenceEqual(withMessages.Select(row => row.Details)));
+                   (string.IsNullOrWhiteSpace(expectedMessage) || withMessages[0].Message!.Contains(expectedMessage, StringComparison.Ordinal)) &&
+                   withMessages[0].Details == sample.Details &&
+                   messageBatch!.Select(row => row.Message).SequenceEqual(withMessages.Select(row => row.Message)));
             foreach (var row in rows)
             {
                 var xml = WindowsEventReader.ReadXml(row);
@@ -120,6 +121,8 @@ if (args.Contains("--integration"))
     WindowsEventReader.Read("System", EventQuery.BuildXPath(new(3, TimeSpan.Zero, null, null,
         From: DateTime.Today.AddDays(-7), To: DateTime.Now)), CancellationToken.None, 1);
     Console.WriteLine("PASS Native custom time range");
+
+    TestDamagedFile();
 
     AssertThrows<InvalidOperationException>(() =>
         WindowsEventReader.Read("System", "*", CancellationToken.None, 1, failIfTruncated: true));
@@ -252,6 +255,8 @@ static void TestParser()
     var multiple = EventQuery.Parse("disk 51 153", 3, TimeSpan.FromHours(1));
     Assert(multiple.EventIds is [51, 153] && EventQuery.BuildXPath(multiple).Contains("((EventID=51 or EventID=153))") &&
            EventQuery.Matches(Row(153, "disk", "retry"), multiple) && !EventQuery.Matches(Row(7, "disk", "retry"), multiple));
+    var errorCode = EventQuery.Parse("-1032 70000 0", 3, TimeSpan.Zero);
+    Assert(errorCode.EventIds is [0] && errorCode.Keyword == "-1032 70000");
 }
 
 static void TestLocalization()
@@ -312,6 +317,7 @@ static void TestQuickFilters()
     var cases = new[]
     {
         ("crash", Row(1000, "Application Error", "crash"), Row(1000, "Other", "crash")),
+        ("crash", Row(1002, "Application Hang", "hang"), Row(1002, "Other", "hang")),
         ("disk", Row(129, "storport", "timeout"), Row(129, "Tcpip", "timeout")),
         ("ntfs", Row(55, "Ntfs", "corrupt"), Row(55, "disk", "corrupt")),
         ("usb", Row(7, "USBHUB", "failure"), Row(7, "disk", "failure")),
@@ -325,6 +331,10 @@ static void TestQuickFilters()
         var criteria = EventQuery.FromQuick(EventQuery.QuickQueries[name], 3, TimeSpan.FromDays(1));
         Assert(EventQuery.Matches(valid, criteria) && !EventQuery.Matches(invalid, criteria));
     }
+
+    var combined = EventQuery.FromQuick(EventQuery.QuickQueries["disk"], 3, TimeSpan.FromDays(1), "sector 153", "disk");
+    Assert(EventQuery.Matches(Row(153, "disk", "sector"), combined) && !EventQuery.Matches(Row(153, "disk", "other"), combined) &&
+           !EventQuery.Matches(Row(51, "disk", "sector"), combined) && combined.Providers is ["disk"]);
 
     var whea = EventQuery.FromQuick(EventQuery.QuickQueries["whea"], 3, TimeSpan.FromDays(1));
     Assert(EventQuery.Matches(Row(19, "Microsoft-Windows-WHEA-Logger", "hardware"), whea));
@@ -396,6 +406,18 @@ static void TestGrouping()
            groups.Any(group => group.Provider == "Microsoft-Windows-WindowsUpdateClient" && group.Count == 2 &&
                                group.Problem == "Windows Update installation succeeded") &&
            groups.Count(group => group.Provider == "Microsoft-Windows-WHEA-Logger") == 2);
+
+    static EventRow Crash(string app, string code, string processId) => Row(1000, "Application Error",
+        $"{app}\n1.0\n5f000000\nntdll.dll\n10.0\n5f000001\n{code}\n00001234\n0x{processId}\n0x1dc{processId}\nC:\\{app}");
+    static EventRow Disk(string block) => Row(51, "disk", $@"\Device\Harddisk0{'\n'}{block}00000000000000000000");
+    var stable = ProblemGrouping.Group([
+        Crash("a.exe", "c0000005", "1a2b"), Crash("a.exe", "c0000005", "3c4d"), Crash("a.exe", "c0000409", "1a2b"), Crash("b.exe", "c0000005", "1a2b"),
+        Row(1002, "Application Hang", "a.exe\n1.0\n12ab"), Row(1002, "Application Hang", "a.exe\n1.0\n34cd"),
+        Disk("0480010000AA"), Disk("0480010000BB"), Row(153, "disk", "0x12\n0"), Row(153, "disk", "0x34\n0")]);
+    Assert(stable.Select(group => (group.Provider, group.EventId, group.Count)).Order().SequenceEqual(new[]
+        { ("Application Error", 1000, 1), ("Application Error", 1000, 1), ("Application Error", 1000, 2), ("Application Hang", 1002, 2), ("disk", 51, 2), ("disk", 153, 2) }));
+    Assert(new[] { "Information", "Critical", "Warning", "Error" }.Select(level => ProblemGrouping.Group([Row(1, "P", "x", level: level)])[0])
+        .OrderBy(group => group.SeverityOrder).Select(group => group.Level).SequenceEqual(["Critical", "Error", "Warning", "Information"]));
 
     var identity = groups.Select(group => (group.Provider, group.EventId, group.Count)).Order().ToArray();
     AppLocalization.UseLanguage("zh-TW");
@@ -470,6 +492,12 @@ static void TestProblemSearchUrl()
     Assert(uri.Scheme == Uri.UriSchemeHttps && uri.Host == "www.google.com" && uri.Query.Contains("%26") &&
            query.Contains("A&B Provider") && query.Contains("Event ID 17") && query.Contains("Warning") &&
            query.Contains("0xC0000005") && query.Contains("possible causes fix") && !query.Contains("do-not-send"));
+
+    var text = $@"C:\Users\Jane Doe\app.exe C:\Users\bob failed for {Environment.UserName} on office-pc.example S-1-5-21-1-2-3-1001 0xC0000005 officer";
+    var masked = MainWindow.RemovePrivateText(text, "OFFICE-PC.example");
+    Assert(!masked.Contains("Jane") && !masked.Contains("Doe") && !masked.Contains("bob") && !masked.Contains("S-1-5-21") &&
+           !masked.Contains("office-pc", StringComparison.OrdinalIgnoreCase) && !masked.Contains($" {Environment.UserName} ", StringComparison.OrdinalIgnoreCase) &&
+           masked.Contains(@"\Users\app.exe") && masked.Contains("0xC0000005") && masked.Contains("officer"));
 }
 
 static void TestRobustness()
@@ -477,7 +505,13 @@ static void TestRobustness()
     var live = Row(5, "disk", "retry");
     Assert(WindowsEventReader.RecordXPath(live) == "*[System[EventRecordID=5]]");
     var file = live with { LogFilePath = @"C:\\Logs\\merged.evtx", Provider = "O'Brien" };
-    Assert(WindowsEventReader.RecordXPath(file) == "*[System[EventRecordID=5 and Channel='System' and Provider[@Name=\"O'Brien\"]]]");
+    Assert(WindowsEventReader.RecordXPath(file) == "*[System[EventRecordID=5 and Channel='System' and Provider[@Name=\"O'Brien\"] and Computer='PC']]");
+    Assert(live.Identity != file.Identity && file.Identity != (file with { Computer = "PC2" }).Identity && !live.ToString().Contains("EventRow"));
+
+    var cache = new EventCache();
+    cache.GetOrAdd("file", () => [live]);
+    cache.Clear();
+    Assert(cache.Count == 0);
 
     var nodes = MainWindow.ParseXmlTree("<Event><EventData><Data>a&#x1;b</Data></EventData></Event>");
     Assert(nodes.Count == 1 && nodes[0].Header == "Event");
@@ -487,6 +521,34 @@ static void TestRobustness()
         Row(41, "Microsoft-Windows-Kernel-Power", "209\n0\n0"),
         Row(41, "Microsoft-Windows-Kernel-Power", "159\n0\n0")]);
     Assert(groups.Count == 2 && groups.Sum(group => group.Count) == 3);
+}
+
+static void TestDamagedFile()
+{
+    const int header = 4096, chunk = 65536;
+    WithEvtxFile([], path =>
+    {
+        var startInfo = new ProcessStartInfo("wevtutil.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var argument in new[] { "epl", "System", path, "/ow:true", "/q:*[System[TimeCreated[timediff(@SystemTime) <= 2592000000]]]" }) startInfo.ArgumentList.Add(argument);
+        using (var export = Process.Start(startInfo)!) export.WaitForExit();
+        var bytes = File.ReadAllBytes(path);
+        if (bytes.Length < header + 4 * chunk)
+        {
+            Console.WriteLine("SKIP Damaged EVTX (the System log is too small)");
+            return;
+        }
+        var reported = false;
+        var complete = WindowsEventReader.Read(path, "*", CancellationToken.None, filePath: true, unreadable: () => reported = true);
+        Assert(!reported);
+        Array.Clear(bytes, header + 2 * chunk, chunk);
+        File.WriteAllBytes(path, bytes);
+        reported = false;
+        var recovered = WindowsEventReader.Read(path, "*", CancellationToken.None, filePath: true, unreadable: () => reported = true);
+        Assert(reported && recovered.Count > 0 && recovered.Count < complete.Count &&
+               recovered.Select(row => row.Identity).Distinct().Count() == recovered.Count &&
+               WindowsEventReader.ReadXml(recovered[0]).Length > 0 && WindowsEventReader.ReadXml(recovered[^1]).Length > 0);
+        Console.WriteLine($"PASS Damaged EVTX ({recovered.Count} of {complete.Count} events recovered)");
+    });
 }
 
 static void TestParsedXmlTree()
@@ -531,8 +593,9 @@ static void TestCancelledExport()
 static void TestFormattedMessageSearch()
 {
     var row = Row(1000, "Application Error", "payload without product name");
-    var enriched = row with { Details = $"{row.Details}{Environment.NewLine}NVIDIA process crashed" };
+    var enriched = row with { Message = "NVIDIA process 1f2e crashed" };
     Assert(EventQuery.Matches(enriched, EventQuery.Parse("NVIDIA crash", 3, TimeSpan.FromDays(1))));
+    Assert(ProblemGrouping.Group([row, enriched]).Count == 1);
 }
 
 static void TestExport()
@@ -549,6 +612,9 @@ static void TestExport()
         using var archive = ZipFile.OpenRead(path);
         using var reader = new StreamReader(archive.GetEntry("xl/worksheets/sheet2.xml")!.Open());
         var xml = reader.ReadToEnd();
+        using var problemReader = new StreamReader(archive.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+        var problems = problemReader.ReadToEnd();
+        Assert(problems.Contains("Summary") && problems.Contains("Unexpected shutdown</"));
         using var workbookReader = new StreamReader(archive.GetEntry("xl/workbook.xml")!.Open());
         Assert(contentCalls == 1 && xml.Contains("Message") && xml.Contains("XML") && xml.Contains("Error") &&
                xml.Contains("Unexpected shutdown") && workbookReader.ReadToEnd().Contains("Problem summary"));
@@ -906,10 +972,10 @@ static void TestUiQueryCompletion()
                    !((CheckBox)quickWindow.FindName("ApplicationBox")).IsEnabled &&
                    ((TextBox)quickWindow.FindName("SearchBox")).ReadLocalValue(Control.BorderBrushProperty) == DependencyProperty.UnsetValue);
             ((TextBox)quickWindow.FindName("SearchBox")).Text = "disk 153";
-            Assert(wheaButton.ReadLocalValue(FrameworkElement.StyleProperty) == DependencyProperty.UnsetValue && ((TextBox)quickWindow.FindName("SearchBox")).ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue &&
-                   quickWindow.CurrentStartupOptions().Quick is null);
+            Assert(wheaButton.ReadLocalValue(FrameworkElement.StyleProperty) != DependencyProperty.UnsetValue && ((TextBox)quickWindow.FindName("SearchBox")).ReadLocalValue(Control.BorderBrushProperty) != DependencyProperty.UnsetValue &&
+                   quickWindow.CurrentStartupOptions().Quick == "whea" && quickSummary.Text.Contains("Hardware / WHEA") && quickSummary.Text.Contains("Keyword: disk"));
             quickWindow.ApplyLanguage("zh-TW", persist: false);
-            Assert(wheaButton.ReadLocalValue(FrameworkElement.StyleProperty) == DependencyProperty.UnsetValue && quickSummary.Text.Contains("disk"));
+            Assert(wheaButton.ReadLocalValue(FrameworkElement.StyleProperty) != DependencyProperty.UnsetValue && quickSummary.Text.Contains("disk"));
             quickWindow.ApplyLanguage("en", persist: false);
             quickWindow.Close();
             var providerWindow = new MainWindow(new(Provider: "disk"));
@@ -927,6 +993,11 @@ static void TestUiQueryCompletion()
             var invalidSource = offlineWindow.SetEventSourceAsync("missing.txt");
             Assert(invalidSource.IsCompletedSuccessfully && offlineWindow.CurrentStartupOptions().EventFile == "sample.evtx");
             offlineWindow.Close();
+            var layoutWindow = new MainWindow();
+            layoutWindow.ApplyLayout(new(1000, 700, false, 232, 198, 300));
+            Assert(layoutWindow.CurrentLayout() is { ResultsWeight: 232, DetailsWeight: 198, OccurrencesWidth: 300 });
+            layoutWindow.Close();
+            Assert(sampleGroup.ToString().StartsWith("Error, Disk I/O retry", StringComparison.Ordinal));
             var otherGroup = ProblemGrouping.Group([Row(1000, "Application Error", "crash")])[0];
             eventsGrid.ItemsSource = new[] { sampleGroup, otherGroup };
             eventsGrid.SelectedItems.Add(sampleGroup);
@@ -981,10 +1052,23 @@ static void TestUiQueryCompletion()
                         await window.SetEventSourceAsync("missing.evtx");
                         Assert(previousOptions.SequenceEqual(window.CurrentStartupOptions().ToArguments()));
                         Assert(window.RunQueryAsync(null).IsCompletedSuccessfully);
+                        Assert(eventsGrid.SelectedItems.Count == selection.Length);
                         ((Button)window.FindName("CancelButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         await refresh;
                         Assert(searchButton.IsEnabled && eventsGrid.Items.Cast<ProblemGroup>().SequenceEqual(completedGroups));
                         Console.WriteLine("PASS UI busy guards and cancelled-query restoration");
+                        eventsGrid.SelectedItem = completedGroups.MaxBy(group => group.Count);
+                        var kept = ((ProblemGroup)eventsGrid.SelectedItem!).Events[0];
+                        occurrencesGrid.SelectedItem = kept;
+                        eventsGrid.Items.SortDescriptions.Add(new("Count", System.ComponentModel.ListSortDirection.Descending));
+                        window.SetContentExpanded(true);
+                        await window.RunQueryAsync(null, refresh: true);
+                        Assert(eventsGrid.SelectedItem is ProblemGroup reselected && !completedGroups.Contains(reselected, ReferenceEqualityComparer.Instance) &&
+                               reselected.Events.Any(row => row.Identity == kept.Identity) && ((EventRow)occurrencesGrid.SelectedItem).Identity == kept.Identity &&
+                               eventsGrid.Items.SortDescriptions.Count == 1 && ((FrameworkElement)window.FindName("FilterCard")).Visibility == Visibility.Collapsed);
+                        eventsGrid.SelectedItem = null;
+                        Assert(((FrameworkElement)window.FindName("FilterCard")).Visibility == Visibility.Visible);
+                        Console.WriteLine("PASS UI refresh keeps the event being read");
                         var evtxPath = Path.Combine(Path.GetTempPath(), $"EventFast-Ui-{Guid.NewGuid():N}.evtx");
                         try
                         {

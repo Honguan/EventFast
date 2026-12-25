@@ -41,6 +41,15 @@ internal sealed class EventCache
 
     internal int Count { get { lock (_gate) return _entries.Count; } }
 
+    internal void Clear()
+    {
+        lock (_gate)
+        {
+            _entries.Clear();
+            _size = 0;
+        }
+    }
+
     private static long Estimate(EventRow row) =>
         128L + (row.Provider.Length + row.Channel.Length + row.Computer.Length + row.Details.Length + row.Xml.Length + (row.Message?.Length ?? 0)) * sizeof(char);
 

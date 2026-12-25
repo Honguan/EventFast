@@ -5,8 +5,13 @@
         Title="EventFast" Icon="Assets/EventFast.ico" Height="820" Width="1180" MinHeight="560" MinWidth="820"
         FontFamily="Segoe UI, Microsoft JhengHei UI" FontSize="13" Foreground="#242633"
         UseLayoutRounding="True" Background="#F5F6FA"
-        PreviewKeyDown="Window_PreviewKeyDown" AllowDrop="True" Drop="Window_Drop">
+        PreviewKeyDown="Window_PreviewKeyDown" AllowDrop="True" PreviewDragOver="Window_PreviewDragOver" PreviewDrop="Window_PreviewDrop">
     <Window.Resources>
+        <!-- Control text and backgrounds stay one light palette under every Windows theme. -->
+        <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="White" />
+        <SolidColorBrush x:Key="{x:Static SystemColors.WindowTextBrushKey}" Color="#242633" />
+        <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#F0F0F0" />
+        <SolidColorBrush x:Key="{x:Static SystemColors.ControlTextBrushKey}" Color="#242633" />
         <Style TargetType="Button">
             <Setter Property="Background" Value="White" />
             <Setter Property="BorderBrush" Value="#D5D8E2" />
@@ -124,7 +129,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <Grid>
                                 <TextBox x:Name="SearchBox" MinHeight="36" Padding="8,4" VerticalContentAlignment="Center" AutomationProperties.Name="{local:Loc Search}"
-                                         ToolTip="{local:Loc SearchTip}" TextChanged="ManualFilter_Changed" />
+                                         ToolTip="{local:Loc SearchTip}" TextChanged="Filter_Changed" />
                                 <TextBlock Text="{local:Loc SearchTip}" IsHitTestVisible="False" Margin="10,0" VerticalAlignment="Center" Foreground="#6A7080" TextTrimming="CharacterEllipsis">
                                     <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                                 </TextBlock>
@@ -200,19 +205,19 @@
                 <CheckBox x:Name="IncludeXmlBox" Content="{local:Loc IncludeXml}" VerticalAlignment="Center" Checked="Filter_Changed" Unchecked="Filter_Changed" Margin="0,0,8,0" />
                 <Button x:Name="ExportButton" Content="{local:Loc ExportExcel}" IsEnabled="False" Click="Export_Click" ToolTip="Ctrl+E" />
             </WrapPanel>
-        <DataGrid x:Name="EventsGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False" AutomationProperties.Name="{local:Loc Results}"
+        <local:ProblemGrid x:Name="EventsGrid" Style="{StaticResource {x:Type DataGrid}}" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False" AutomationProperties.Name="{local:Loc Results}"
                   EnableRowVirtualization="True" EnableColumnVirtualization="True"
                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                  SelectionChanged="EventsGrid_SelectionChanged" MouseDoubleClick="EventsGrid_MouseDoubleClick"
+                  SelectionChanged="EventsGrid_SelectionChanged"
                   PreviewMouseRightButtonDown="EventsGrid_PreviewMouseRightButtonDown"
                   ContextMenuOpening="EventsGrid_ContextMenuOpening">
             <DataGrid.ContextMenu>
                 <ContextMenu>
-                    <MenuItem Header="{local:Loc SearchPossibleCauses}" Click="SearchProblemOnline_Click" />
+                    <MenuItem Header="{local:Loc SearchPossibleCauses}" ToolTip="{local:Loc SearchCausesTip}" Click="SearchProblemOnline_Click" />
                 </ContextMenu>
             </DataGrid.ContextMenu>
             <DataGrid.Columns>
-                <DataGridTextColumn Header="{local:Loc ColumnSeverity}" Binding="{Binding Severity}" Width="95" ElementStyle="{StaticResource SeverityText}" />
+                <DataGridTextColumn Header="{local:Loc ColumnSeverity}" Binding="{Binding Severity}" SortMemberPath="SeverityOrder" Width="95" ElementStyle="{StaticResource SeverityText}" />
                 <DataGridTemplateColumn Header="{local:Loc ColumnProblem}" Width="3*" MinWidth="170" SortMemberPath="Problem">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
@@ -223,7 +228,7 @@
                                         <TextBlock Text="{Binding Summary, Mode=OneWay}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </TextBlock.ToolTip>
-                                <Run Text="{Binding Problem, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding Summary, Mode=OneWay}" Foreground="#7A8094" />
+                                <Run Text="{Binding Problem, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding Summary, Mode=OneWay}" Foreground="#596174" />
                             </TextBlock>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
@@ -233,7 +238,7 @@
                 <DataGridTextColumn Header="{local:Loc Provider}" Binding="{Binding Provider}" Width="2*" MinWidth="170" ElementStyle="{StaticResource TableText}" />
                 <DataGridTextColumn Header="{local:Loc ColumnLastSeen}" Binding="{Binding LastSeen, StringFormat=yyyy-MM-dd HH:mm:ss}" Width="160" />
             </DataGrid.Columns>
-        </DataGrid>
+        </local:ProblemGrid>
 
 
             <Border x:Name="EmptyStatePanel" Grid.Row="1" Margin="1,35,1,1" Background="White" IsHitTestVisible="False">
@@ -279,7 +284,7 @@
                         <Button x:Name="ExpandButton" Content="{local:Loc ExpandContent}" ToolTip="{local:Loc ExpandTip}" Click="ExpandContent_Click" Margin="0,2,6,0" Padding="8,3" MinHeight="28" />
                         <Button Content="{local:Loc CopyProblem}" Click="CopyProblem_Click" Margin="0,2,6,0" Padding="8,3" MinHeight="28" />
                         <Button x:Name="CopyFullButton" Content="{local:Loc CopyFull}" Click="CopyFull_Click" IsEnabled="False" Margin="0,2,6,0" Padding="8,3" MinHeight="28" />
-                        <Button Content="{local:Loc SearchCauses}" ToolTip="{local:Loc SearchPossibleCauses}" AutomationProperties.Name="{local:Loc SearchPossibleCauses}" Click="SearchSelectedEventOnline_Click" Margin="0,2,0,0" Padding="8,3" MinHeight="28" />
+                        <Button Content="{local:Loc SearchCauses}" ToolTip="{local:Loc SearchCausesTip}" AutomationProperties.Name="{local:Loc SearchPossibleCauses}" Click="SearchSelectedEventOnline_Click" Margin="0,2,0,0" Padding="8,3" MinHeight="28" />
                     </WrapPanel>
                 </TabControl.Tag>
                 <TabItem x:Name="EventContentTab" Header="{local:Loc EventContent}">
@@ -291,10 +296,16 @@
                             <TextBlock x:Name="FindStatus" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#A1260D" Margin="6,0,0,0" />
                             <TextBox x:Name="FindBox" MinHeight="28" AutomationProperties.Name="{local:Loc FindInContent}" ToolTip="{local:Loc FindInContent}" />
                         </DockPanel>
-                        <TextBox x:Name="DetailsBox" Grid.Row="1" PreviewMouseWheel="DetailsBox_PreviewMouseWheel" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                        <TextBox x:Name="DetailsBox" Grid.Row="1" PreviewMouseWheel="DetailsBox_PreviewMouseWheel" IsReadOnly="True" IsInactiveSelectionHighlightEnabled="True" TextWrapping="Wrap" AcceptsReturn="True"
                                  Padding="12" FontFamily="Microsoft JhengHei UI" FontSize="14" TextBlock.LineHeight="22"
                                  Background="White" BorderBrush="#E7E9F0" AutomationProperties.Name="{local:Loc EventContent}"
-                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                            <TextBox.Resources>
+                                <!-- Marks the match while the find box has focus. -->
+                                <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#FFB000" />
+                                <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#242633" />
+                            </TextBox.Resources>
+                        </TextBox>
                         <TextBlock Grid.Row="1" Text="{local:Loc SelectProblemHint}" IsHitTestVisible="False" Foreground="#666D80" TextWrapping="Wrap" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,8">
                             <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=DetailsBox}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>

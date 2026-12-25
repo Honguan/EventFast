@@ -25,7 +25,7 @@ EventFast.exe C:\Logs\system.evtx
 
 Select a problem to inspect each occurrence and complete message; use the dedicated **Parsed XML** tab for structured event XML. Use **Export Excel** to create problem-summary and complete-event worksheets.
 
-EventFast also provides **Open EVTX** (Ctrl+O), **Local logs**, **Refresh** (F5), and **Reset**. Selecting a problem or an occurrence shows its event content beside the occurrence list. Drag the divider to resize the details pane, or use **Expand** to show only the event content (Esc restores). With the content focused, Ctrl+F finds text and Ctrl+wheel or Ctrl +/− changes the text size. The window size and pane sizes are remembered. Live logs are re-read on every search; an opened EVTX file reuses results for 2 minutes. Use Ctrl/Shift to select multiple problems, then export **Selected problems**. **Scanned events** remains limited by the current source, time, severity, and native filters.
+EventFast also provides **Open EVTX** (Ctrl+O), **Local logs**, **Refresh** (F5), and **Reset**. Quick filters combine with the search text; click the active one again to turn it off. Selecting a problem or an occurrence shows its event content beside the occurrence list. Drag the divider to resize the details pane, or use **Expand** to show only the event content (Esc restores). With the content focused, Ctrl+F finds text and Ctrl+wheel or Ctrl +/− changes the text size. The window size and pane sizes are remembered. Live logs are re-read on every search; an opened EVTX file reuses results for 2 minutes. Use Ctrl/Shift to select multiple problems, then export **Selected problems**. **Scanned events** remains limited by the current source, time, severity, and native filters.
 
 ## Language setting
 
@@ -43,7 +43,7 @@ dotnet run --project tests/EventFast.Tests -c Release -- --integration --ui
 
 ## Privacy
 
-EventFast processes event data locally, collects no telemetry, and never uploads EVTX or export files. A network connection is made only when you explicitly choose **Search possible causes**, which opens a search query in your default browser.
+EventFast processes event data locally, collects no telemetry, and never uploads EVTX or export files. A network connection is made only when you explicitly choose **Search possible causes**, which opens a Google search in your default browser. The query contains the provider, Event ID, level and up to 180 characters of the event message. Your user name, computer names, user folders, account SIDs and GUIDs are removed first; check the query if the event may name anything else private.
 
 ## Troubleshooting / FAQ
 

@@ -32,7 +32,7 @@ internal static class EventQuery
     {
         ["all"] = new("QuickAll", []),
         ["system"] = new("QuickSystem", [], ["System"]),
-        ["crash"] = new("QuickCrash", [new("Application Error", [1000], "ProblemAppCrash"), new("Application Error", [1001], "ProblemAppFailure"), new(".NET Runtime", [1026], "ProblemDotNetFailure"), new("Windows Error Reporting", [1001], "ProblemWerReport")], ["Application"]),
+        ["crash"] = new("QuickCrash", [new("Application Error", [1000], "ProblemAppCrash"), new("Application Error", [1001], "ProblemAppFailure"), new("Application Hang", [1002], "ProblemAppHang"), new(".NET Runtime", [1026], "ProblemDotNetFailure"), new("Windows Error Reporting", [1001], "ProblemWerReport")], ["Application"]),
         ["disk"] = new("QuickDisk", [new("disk", [153], "ProblemDiskRetry"), new("disk", [51], "ProblemDiskError"), new("disk", [7, 11, 157], "ProblemStorageError"), new("storahci", [129], "ProblemStorageTimeout"), new("stornvme", [129], "ProblemStorageTimeout"), new("storport", [129], "ProblemStorageTimeout"), .. NtfsRules, new("volmgr", [], "ProblemStorageEvent"), new("volsnap", [], "ProblemStorageEvent"), new("partmgr", [], "ProblemStorageEvent"), new("Microsoft-Windows-Kernel-Storage", [], "ProblemStorageEvent")], ["System"]),
         ["ntfs"] = new("QuickNtfs", NtfsRules, ["System"]),
         ["usb"] = new("QuickUsb", [new("USBHUB", [], "ProblemUsbEvent"), new("USBXHCI", [], "ProblemUsbEvent"), new("Microsoft-Windows-USB-USBHUB3", [], "ProblemUsbEvent"), new("Microsoft-Windows-USB-USBXHCI", [], "ProblemUsbEvent"), new("UCSI", [], "ProblemUsbEvent"), new("UcmUcsiCx", [], "ProblemUsbEvent"), new("Microsoft-Windows-DriverFrameworks-UserMode", [10110, 10111], "ProblemUsbEvent")], ["System", "Microsoft-Windows-DriverFrameworks-UserMode/Operational"]),
@@ -50,14 +50,16 @@ internal static class EventQuery
     internal static QueryCriteria Parse(string search, int maximumLevel, TimeSpan period, string? provider = null)
     {
         var tokens = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var numbers = tokens.Where(token => int.TryParse(token, out _)).Select(int.Parse).ToArray();
-        var words = tokens.Where(token => !int.TryParse(token, out _)).ToArray();
+        // Only 0 to 65535 can be an Event ID; other numbers, such as error codes, stay keywords.
+        static bool IsEventId(string token) => ushort.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+        var numbers = tokens.Where(IsEventId).Select(token => int.Parse(token, CultureInfo.InvariantCulture)).ToArray();
+        var words = tokens.Where(token => !IsEventId(token)).ToArray();
         return new(maximumLevel, period, numbers.Length > 0 ? numbers.Distinct().ToArray() : null,
             words.Length == 0 ? null : string.Join(' ', words), provider is null ? null : [provider]);
     }
 
-    internal static QueryCriteria FromQuick(QuickQuery query, int maximumLevel, TimeSpan period) =>
-        new(maximumLevel, period, null, null, Rules: query.Rules);
+    internal static QueryCriteria FromQuick(QuickQuery query, int maximumLevel, TimeSpan period, string search = "", string? provider = null) =>
+        Parse(search, maximumLevel, period, provider) with { Rules = query.Rules };
 
     internal static string BuildXPath(QueryCriteria criteria)
     {
@@ -92,6 +94,7 @@ internal static class EventQuery
         if (criteria.Keyword is { } keyword && keyword.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(word =>
                 !row.Provider.Contains(word, StringComparison.OrdinalIgnoreCase) &&
                 !row.Details.Contains(word, StringComparison.OrdinalIgnoreCase) &&
+                row.Message?.Contains(word, StringComparison.OrdinalIgnoreCase) != true &&
                 !ProblemClassifier.SearchText(row).Contains(word, StringComparison.OrdinalIgnoreCase)))
             return false;
 

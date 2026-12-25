@@ -23,6 +23,11 @@ internal sealed record EventRow(
     string? Message = null)
 {
     public string DisplayLevel => Localization.Level(Level);
+    // Identifies one event across queries; a merged .evtx can repeat record IDs.
+    internal (string? File, string Channel, string Provider, string Computer, long RecordId) Identity =>
+        (LogFilePath, Channel, Provider, Computer, RecordId);
+    // Screen readers read this for a table row.
+    public override string ToString() => $"{Time:yyyy-MM-dd HH:mm:ss}, {DisplayLevel}";
 }
 
 internal static class WindowsEventReader
@@ -39,102 +44,145 @@ internal static class WindowsEventReader
     private const int EvtRenderContextUser = 2;
     private const int EvtFormatMessageEvent = 1;
     private const int BatchSize = 256;
+    // Errors in a row that end a pass over a damaged file.
+    private const int MaximumConsecutiveErrors = 16;
 
+    // include skips an event before its data and message are read; unreadable reports that some events were left out.
     internal static IReadOnlyList<EventRow> Read(string channel, string xpath, CancellationToken cancellationToken,
         int maximumRows = 1_000_000, Action<IReadOnlyList<EventRow>>? firstBatch = null, bool filePath = false,
-        bool failIfTruncated = false, bool includeMessage = false, bool includeXml = false)
+        bool failIfTruncated = false, bool includeMessage = false, bool includeXml = false,
+        Func<EventRow, bool>? include = null, Action? unreadable = null)
     {
-        using var query = EvtQuery(IntPtr.Zero, channel, xpath, (filePath ? EvtQueryFilePath : EvtQueryChannelPath) | EvtQueryReverseDirection);
-        if (query.IsInvalid)
-            throw NativeError(channel);
-
-        using var renderer = new SystemRenderer();
-        using var userRenderer = new UserRenderer();
-        using var messageFormatter = includeMessage ? new MessageFormatter() : null;
         var rows = new List<EventRow>();
-        var handles = new IntPtr[BatchSize];
-        var discardedRows = false;
+        var error = ReadPass(rows, BatchSize, reverse: true, maximumErrors: 0);
+        if (error == 0)
+            return rows;
+        if (!filePath)
+            throw NativeError(channel, error);
 
-        // ponytail: one million matches the documented UI ceiling; add disk-backed paging only beyond it.
-        while (rows.Count < maximumRows)
+        // Damaged file: read again one event at a time, from both ends if needed.
+        firstBatch = null;
+        rows.Clear();
+        if (ReadPass(rows, 1, reverse: true, MaximumConsecutiveErrors) != 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!EvtNext(query, handles.Length, handles, 0, 0, out var returned))
-            {
-                var error = Marshal.GetLastWin32Error();
-                if (error is ErrorNoMoreItems or ErrorTimeout)
-                    break;
-                throw NativeError(channel, error);
-            }
+            var older = new List<EventRow>();
+            ReadPass(older, 1, reverse: false, MaximumConsecutiveErrors);
+            older.Reverse();
+            rows = rows.Concat(older).DistinctBy(row => row.Identity).Take(maximumRows).ToList();
+        }
+        if (rows.Count == 0)
+            throw NativeError(channel, error);
+        unreadable?.Invoke();
+        return rows;
 
-            var count = Math.Min(returned, maximumRows - rows.Count);
-            discardedRows |= returned > count;
-            var ownedHandles = new EventHandle[count];
-            try
+        // Returns 0 at the end of the log, or the native error that stopped the pass.
+        int ReadPass(List<EventRow> rows, int batchSize, bool reverse, int maximumErrors)
+        {
+            using var query = EvtQuery(IntPtr.Zero, channel, xpath,
+                (filePath ? EvtQueryFilePath : EvtQueryChannelPath) | (reverse ? EvtQueryReverseDirection : 0));
+            if (query.IsInvalid)
+                throw NativeError(channel);
+
+            using var renderer = new SystemRenderer();
+            using var userRenderer = new UserRenderer();
+            using var messageFormatter = includeMessage ? new MessageFormatter() : null;
+            var handles = new IntPtr[batchSize];
+            var discardedRows = false;
+            var errors = 0;
+
+            while (rows.Count < maximumRows)
             {
-                var batch = new EventRow[count];
-                for (var index = 0; index < count; index++)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!EvtNext(query, handles.Length, handles, 0, 0, out var returned))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var handle = new EventHandle(handles[index]);
-                    ownedHandles[index] = handle;
-                    handles[index] = IntPtr.Zero;
-                    var row = renderer.Render(handle, filePath ? channel : null);
-                    string? details;
-                    try { details = userRenderer.TryRender(handle); }
-                    catch (Exception exception) when (exception is not OperationCanceledException) { details = null; }
-                    var xml = details is null || includeXml ? RenderXml(handle) : "";
-                    row = details is null ? TryAddDetails(row, xml) : row with { Details = details };
-                    if (includeXml)
-                        row = row with { Xml = xml };
-                    batch[index] = messageFormatter is null ? row : AddMessage(row, messageFormatter.Format(handle, row));
+                    var error = Marshal.GetLastWin32Error();
+                    if (error is ErrorNoMoreItems or ErrorTimeout)
+                        break;
+                    if (++errors > maximumErrors)
+                        return error;
+                    continue;
                 }
 
-                if (firstBatch is not null)
+                errors = 0;
+                var count = Math.Min(returned, maximumRows - rows.Count);
+                discardedRows |= returned > count;
+                var ownedHandles = new EventHandle[count];
+                try
                 {
-                    firstBatch(batch);
-                    firstBatch = null;
-                }
-
-                rows.AddRange(batch);
-            }
-            finally
-            {
-                foreach (var handle in ownedHandles)
-                    handle?.Dispose();
-                for (var index = 0; index < returned; index++)
-                {
-                    if (handles[index] != IntPtr.Zero)
+                    var batch = new List<EventRow>(count);
+                    for (var index = 0; index < count; index++)
                     {
-                        EvtClose(handles[index]);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var handle = new EventHandle(handles[index]);
+                        ownedHandles[index] = handle;
                         handles[index] = IntPtr.Zero;
+                        try
+                        {
+                            var row = renderer.Render(handle, filePath ? channel : null);
+                            if (include is not null && !include(row))
+                                continue;
+                            string? details;
+                            try { details = userRenderer.TryRender(handle); }
+                            catch (Exception exception) when (exception is not OperationCanceledException) { details = null; }
+                            var xml = details is null || includeXml ? RenderXml(handle) : "";
+                            row = details is null ? TryAddDetails(row, xml) : row with { Details = details };
+                            if (includeXml)
+                                row = row with { Xml = xml };
+                            batch.Add(messageFormatter?.Format(handle, row) is { } message && !string.IsNullOrWhiteSpace(message)
+                                ? row with { Message = message }
+                                : row);
+                        }
+                        catch (Exception exception) when (exception is not OperationCanceledException)
+                        {
+                            unreadable?.Invoke();
+                        }
+                    }
+
+                    if (batch.Count > 0)
+                    {
+                        firstBatch?.Invoke(batch);
+                        firstBatch = null;
+                    }
+
+                    rows.AddRange(batch);
+                }
+                finally
+                {
+                    foreach (var handle in ownedHandles)
+                        handle?.Dispose();
+                    for (var index = 0; index < returned; index++)
+                    {
+                        if (handles[index] != IntPtr.Zero)
+                        {
+                            EvtClose(handles[index]);
+                            handles[index] = IntPtr.Zero;
+                        }
                     }
                 }
             }
 
-        }
-
-        if (failIfTruncated && rows.Count == maximumRows)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (discardedRows)
-                throw ResultLimit(maximumRows);
-            if (EvtNext(query, handles.Length, handles, 0, 0, out var returned))
+            if (failIfTruncated && rows.Count == maximumRows)
             {
-                for (var index = 0; index < returned; index++)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (discardedRows)
+                    throw ResultLimit(maximumRows);
+                if (EvtNext(query, handles.Length, handles, 0, 0, out var returned))
                 {
-                    EvtClose(handles[index]);
-                    handles[index] = IntPtr.Zero;
+                    for (var index = 0; index < returned; index++)
+                    {
+                        EvtClose(handles[index]);
+                        handles[index] = IntPtr.Zero;
+                    }
+                    throw ResultLimit(maximumRows);
                 }
-                throw ResultLimit(maximumRows);
+
+                var error = Marshal.GetLastWin32Error();
+                if (error is not ErrorNoMoreItems and not ErrorTimeout)
+                    return error;
             }
 
-            var error = Marshal.GetLastWin32Error();
-            if (error is not ErrorNoMoreItems and not ErrorTimeout)
-                throw NativeError(channel, error);
+            return 0;
         }
-
-        return rows;
     }
 
     private static InvalidOperationException ResultLimit(int maximumRows) =>
@@ -153,20 +201,31 @@ internal static class WindowsEventReader
         if (row.Xml.Length > 0)
             return row.Xml;
 
-        using var query = EvtQuery(IntPtr.Zero, row.LogFilePath ?? row.Channel, RecordXPath(row),
-            row.LogFilePath is null ? EvtQueryChannelPath : EvtQueryFilePath);
-        if (query.IsInvalid)
-            return row.Xml;
-
-        var events = new IntPtr[1];
-        if (!EvtNext(query, 1, events, 0, 0, out var returned) || returned == 0)
-            return row.Xml;
-
-        using var handle = new EventHandle(events[0]);
-        return RenderXml(handle);
+        using var handle = FindEvent(row);
+        return handle is null ? row.Xml : RenderXml(handle);
     }
 
-    // Record IDs repeat across channels in a merged .evtx, so file lookups also match the channel and provider.
+    private static EventHandle? FindEvent(EventRow row)
+    {
+        var events = new IntPtr[1];
+        // A file is searched from both ends, past damaged areas.
+        foreach (var flags in row.LogFilePath is null ? [EvtQueryChannelPath] : new[] { EvtQueryFilePath, EvtQueryFilePath | EvtQueryReverseDirection })
+        {
+            using var query = EvtQuery(IntPtr.Zero, row.LogFilePath ?? row.Channel, RecordXPath(row), flags);
+            if (query.IsInvalid)
+                return null;
+            for (var errors = 0; errors <= MaximumConsecutiveErrors; errors++)
+            {
+                if (EvtNext(query, 1, events, 0, 0, out var returned) && returned > 0)
+                    return new EventHandle(events[0]);
+                if (Marshal.GetLastWin32Error() is ErrorNoMoreItems or ErrorTimeout)
+                    break;
+            }
+        }
+        return null;
+    }
+
+    // Record IDs repeat across channels in a merged .evtx, so file lookups also match the channel, provider and computer.
     internal static string RecordXPath(EventRow row)
     {
         var conditions = $"EventRecordID={row.RecordId}";
@@ -176,6 +235,8 @@ internal static class WindowsEventReader
                 conditions += $" and Channel={channel}";
             if (XPathLiteral(row.Provider) is { } provider)
                 conditions += $" and Provider[@Name={provider}]";
+            if (XPathLiteral(row.Computer) is { } computer)
+                conditions += $" and Computer={computer}";
         }
         return $"*[System[{conditions}]]";
     }
@@ -186,14 +247,12 @@ internal static class WindowsEventReader
     internal sealed class MessageFormatter : IDisposable
     {
         private const int PreloadChunkSize = 1000;
-        // A gap this small costs less to read through than one extra EvtQuery, which scans the log.
-        private const long PreloadMaximumGap = 64;
         private readonly Dictionary<(string Provider, string? File), EventHandle?> _metadata = [];
-        private Dictionary<(string Source, string Channel, long RecordId), (string Message, string Xml)> _preloaded = [];
+        private Dictionary<(string? File, string Channel, string Provider, string Computer, long RecordId), (string Message, string Xml)> _preloaded = [];
 
         internal string Format(EventRow row) => ReadContent(row, includeXml: false).Message;
 
-        // Streams rows in chunks and loads each chunk's content with record-ID range queries instead of one query per row;
+        // Streams rows in chunks and loads each chunk's content with one record-ID range query per log instead of one query per row;
         // ReadContent then answers from the current chunk, so callers must read content while enumerating.
         internal IEnumerable<EventRow> Preload(IEnumerable<EventRow> rows, bool includeXml, CancellationToken cancellationToken) =>
             rows.Chunk(PreloadChunkSize).SelectMany(chunk =>
@@ -202,30 +261,24 @@ internal static class WindowsEventReader
                 return chunk;
             });
 
-        private static Dictionary<(string Source, string Channel, long RecordId), (string Message, string Xml)> ReadRanges(
+        private static Dictionary<(string? File, string Channel, string Provider, string Computer, long RecordId), (string Message, string Xml)> ReadRanges(
             IEnumerable<EventRow> rows, bool includeXml, CancellationToken cancellationToken)
         {
-            var contents = new Dictionary<(string Source, string Channel, long RecordId), (string Message, string Xml)>();
+            var contents = new Dictionary<(string? File, string Channel, string Provider, string Computer, long RecordId), (string Message, string Xml)>();
             foreach (var source in rows.Where(row => row.Message is null || includeXml && row.Xml.Length == 0)
                          .GroupBy(row => (Path: row.LogFilePath ?? row.Channel, IsFile: row.LogFilePath is not null)))
             {
-                var ids = source.Select(row => row.RecordId).Distinct().Order().ToArray();
-                for (var start = 0; start < ids.Length;)
+                var ids = source.Select(row => row.RecordId).ToHashSet();
+                try
                 {
-                    var end = start;
-                    while (end + 1 < ids.Length && ids[end + 1] - ids[end] <= PreloadMaximumGap)
-                        end++;
-                    try
-                    {
-                        foreach (var row in Read(source.Key.Path, $"*[System[EventRecordID >= {ids[start]} and EventRecordID <= {ids[end]}]]",
-                                     cancellationToken, filePath: source.Key.IsFile, includeMessage: true, includeXml: includeXml))
-                            contents[(source.Key.Path, row.Channel, row.RecordId)] = (row.Message ?? row.Details, row.Xml);
-                    }
-                    catch (Exception exception) when (exception is not OperationCanceledException)
-                    {
-                        // ReadContent falls back to the single-event path for rows this range could not load.
-                    }
-                    start = end + 1;
+                    foreach (var row in Read(source.Key.Path, $"*[System[EventRecordID >= {ids.Min()} and EventRecordID <= {ids.Max()}]]",
+                                 cancellationToken, filePath: source.Key.IsFile, includeMessage: true, includeXml: includeXml,
+                                 include: row => ids.Contains(row.RecordId)))
+                        contents[row.Identity] = (row.Message ?? row.Details, row.Xml);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    // ReadContent falls back to the single-event path for rows this range could not load.
                 }
             }
             return contents;
@@ -235,19 +288,13 @@ internal static class WindowsEventReader
         {
             if (row.Message is not null && (!includeXml || row.Xml.Length > 0))
                 return (row.Message, row.Xml);
-            if (_preloaded.TryGetValue((row.LogFilePath ?? row.Channel, row.Channel, row.RecordId), out var preloaded))
+            if (_preloaded.TryGetValue(row.Identity, out var preloaded))
                 return preloaded;
 
-            using var query = EvtQuery(IntPtr.Zero, row.LogFilePath ?? row.Channel, RecordXPath(row), row.LogFilePath is null ? EvtQueryChannelPath : EvtQueryFilePath);
-            if (query.IsInvalid)
-                return (row.Message ?? row.Details, row.Xml);
-
-            var events = new IntPtr[1];
-            if (!EvtNext(query, 1, events, 0, 0, out var returned) || returned == 0)
-                return (row.Message ?? row.Details, row.Xml);
-
-            using var handle = new EventHandle(events[0]);
-            return (row.Message ?? Format(handle, row), includeXml && row.Xml.Length == 0 ? RenderXml(handle) : row.Xml);
+            using var handle = FindEvent(row);
+            return handle is null
+                ? (row.Message ?? row.Details, row.Xml)
+                : (row.Message ?? Format(handle, row), includeXml && row.Xml.Length == 0 ? RenderXml(handle) : row.Xml);
         }
 
         internal string Format(EventHandle handle, EventRow row)
@@ -336,16 +383,6 @@ internal static class WindowsEventReader
         return row with { Details = details };
     }
 
-    private static EventRow AddMessage(EventRow row, string message) =>
-        string.IsNullOrWhiteSpace(message)
-            ? row
-            : row with
-            {
-                Message = message,
-                Details = row.Details.Contains(message, StringComparison.Ordinal) ? row.Details :
-                    string.IsNullOrWhiteSpace(row.Details) ? message : $"{row.Details}{Environment.NewLine}{message}"
-            };
-
     private sealed class SystemRenderer : IDisposable
     {
         private const int PropertyCount = 18;
@@ -390,7 +427,7 @@ internal static class WindowsEventReader
             var level = Number(4, TypeByte);
             return new EventRow(
                 time.Type == TypeNull ? DateTime.MinValue : DateTime.FromFileTimeUtc(checked((long)time.UInt64)).ToLocalTime(),
-                level switch { 1 => "Critical", 2 => "Error", 3 => "Warning", 4 => "Information", 5 => "Verbose", _ => "Unknown" },
+                level switch { 1 => "Critical", 2 => "Error", 3 => "Warning", 0 or 4 => "Information", 5 => "Verbose", _ => "Unknown" },
                 checked((int)Number(2, TypeUInt16)),
                 Text(0),
                 Text(14),

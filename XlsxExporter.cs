@@ -32,8 +32,8 @@ internal static class XlsxExporter
                 WriteText(archive, "xl/_rels/workbook.xml.rels", WorkbookRelationships);
                 WriteText(archive, "xl/styles.xml", Styles);
                 WriteSheet(archive, "xl/worksheets/sheet1.xml",
-                    [Localization.Text("ColumnSeverity", exportLanguage), Localization.Text("ColumnProblem", exportLanguage), Localization.Text("Count", exportLanguage), Localization.Text("EventId", exportLanguage), Localization.Text("Provider", exportLanguage), Localization.Text("FirstSeen", exportLanguage), Localization.Text("LastSeen", exportLanguage), Localization.Text("Channel", exportLanguage)],
-                    groups.Select(group => new object?[] { group.Severity, group.Problem, group.Count, group.EventId, group.Provider, group.FirstSeen, group.LastSeen, group.Channel }), exportLanguage, cancellationToken);
+                    [Localization.Text("ColumnSeverity", exportLanguage), Localization.Text("ColumnProblem", exportLanguage), Localization.Text("ColumnSummary", exportLanguage), Localization.Text("Count", exportLanguage), Localization.Text("EventId", exportLanguage), Localization.Text("Provider", exportLanguage), Localization.Text("FirstSeen", exportLanguage), Localization.Text("LastSeen", exportLanguage), Localization.Text("Channel", exportLanguage)],
+                    groups.Select(group => new object?[] { group.Severity, group.Problem, group.Summary, group.Count, group.EventId, group.Provider, group.FirstSeen, group.LastSeen, group.Channel }), exportLanguage, cancellationToken);
                 WriteSheet(archive, "xl/worksheets/sheet2.xml",
                     includeXml
                         ? [Localization.Text("ColumnTime", exportLanguage), Localization.Text("ColumnSeverity", exportLanguage), Localization.Text("EventId", exportLanguage), Localization.Text("Provider", exportLanguage), Localization.Text("Channel", exportLanguage), Localization.Text("RecordId", exportLanguage), Localization.Text("Computer", exportLanguage), Localization.Text("ExcelMessage", exportLanguage), Localization.Text("ExcelXml", exportLanguage)]

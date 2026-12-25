@@ -17,6 +17,10 @@ internal sealed record ProblemGroup(
     public string Level { get; init; } = "";
     // Latest event's data on one line, so groups with the same problem label can be told apart.
     public string Summary { get; init; } = "";
+    // Ascending order puts the most severe problems first.
+    public int SeverityOrder => -ProblemGrouping.SeverityRank(Level);
+    // Screen readers read this for a table row.
+    public override string ToString() => $"{Severity}, {Problem}, {Count:N0}, {LastSeen:yyyy-MM-dd HH:mm:ss}";
 }
 
 internal static class ProblemClassifier
@@ -117,13 +121,18 @@ internal static partial class ProblemGrouping
 
     private static string DetailsKey(EventRow row)
     {
-        var codes = HexCodeRegex().Matches(row.Details).Select(match => match.Value)
+        if (CrashKey(row) is { } crash)
+            return crash;
+
+        // Hex codes keep different errors apart, except in disk events, where they are block addresses.
+        var codes = (row.Provider.Equals("disk", StringComparison.OrdinalIgnoreCase) ? [] : HexCodeRegex().Matches(row.Details).Select(match => match.Value))
             .Concat(NamedCodeRegex().Matches(row.Details).Select(match => match.Groups["value"].Value))
             .Select(code => code.ToUpperInvariant()).Distinct().Order().ToArray();
         if (row.Provider.Equals("Microsoft-Windows-WindowsUpdateClient", StringComparison.OrdinalIgnoreCase))
             return string.Join('|', codes);
 
         var value = WhitespaceRegex().Replace(row.Details.Trim(), " ");
+        value = BinaryRegex().Replace(value, "<data>");
         value = GuidRegex().Replace(value, "<guid>");
         value = TimestampRegex().Replace(value, "<time>");
         value = IdentifierRegex().Replace(value, "$1 <n>");
@@ -137,6 +146,17 @@ internal static partial class ProblemGrouping
         return $"{value}|{string.Join('|', codes)}|{bugCheck}";
     }
 
+    // Groups program crashes by program, failing module and exception code, and hangs by program.
+    private static string? CrashKey(EventRow row)
+    {
+        var fields = row.Details.Split('\n', StringSplitOptions.TrimEntries);
+        if (row.EventId == 1000 && fields.Length > 6 && row.Provider.Equals("Application Error", StringComparison.OrdinalIgnoreCase))
+            return $"{fields[0]}|{fields[3]}|{fields[6]}";
+        return row.EventId == 1002 && fields.Length > 1 && row.Provider.Equals("Application Hang", StringComparison.OrdinalIgnoreCase) ? fields[0] : null;
+    }
+
+    [GeneratedRegex(@"(?i)\b[\da-f]{16,}\b")]
+    private static partial Regex BinaryRegex();
     [GeneratedRegex(@"(?i)\b0x[\da-f]+\b")]
     private static partial Regex HexCodeRegex();
     [GeneratedRegex(@"(?i)\b(?:error|status|code|hresult)\s*[:=]?\s*(?<value>\d+)")]
@@ -144,7 +164,7 @@ internal static partial class ProblemGrouping
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
     [GeneratedRegex(@"(?i)\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b")]
-    private static partial Regex GuidRegex();
+    internal static partial Regex GuidRegex();
     [GeneratedRegex(@"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?\b")]
     private static partial Regex TimestampRegex();
     [GeneratedRegex(@"(?i)\b(process|thread|record|sequence)\s*(?:id)?\s*[:=]?\s*\d+\b")]
@@ -156,7 +176,7 @@ internal static partial class ProblemGrouping
     [GeneratedRegex(@"\b\d+\b")]
     private static partial Regex NumberRegex();
 
-    private static int SeverityRank(string level) => level switch
+    internal static int SeverityRank(string level) => level switch
     {
         "Critical" => 5,
         "Error" => 4,

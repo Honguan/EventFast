@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -13,7 +14,11 @@ using Microsoft.Win32;
 
 namespace EventFast;
 
-internal sealed record ParsedXmlNode(string Header, IReadOnlyList<ParsedXmlNode> Children, bool IsExpanded = false);
+internal sealed record ParsedXmlNode(string Header, IReadOnlyList<ParsedXmlNode> Children, bool IsExpanded = false)
+{
+    // Screen readers read this for a tree item.
+    public override string ToString() => Header;
+}
 
 public partial class MainWindow : Window, IDisposable
 {
@@ -103,9 +108,11 @@ public partial class MainWindow : Window, IDisposable
     {
         if (_operationCancellation is not null)
             return;
-        _quickQuery = (string)((Button)sender).Tag;
+        // Clicking the active quick filter turns it off.
+        var tag = (string)((Button)sender).Tag;
+        _quickQuery = tag == _quickQuery ? null : tag;
         UpdateFilterVisuals();
-        await RunQueryAsync(EventQuery.QuickQueries[_quickQuery]);
+        await RunQueryAsync(_quickQuery is null ? null : EventQuery.QuickQueries[_quickQuery]);
     }
 
     internal async Task RunQueryAsync(QuickQuery? quick, bool refresh = false)
@@ -129,6 +136,9 @@ public partial class MainWindow : Window, IDisposable
         _operationCancellation?.Dispose();
         var operation = _operationCancellation = new CancellationTokenSource();
         var token = operation.Token;
+        var focused = SearchBox.IsKeyboardFocusWithin || SearchButton.IsKeyboardFocused || RefreshButton.IsKeyboardFocused || EventsGrid.IsKeyboardFocusWithin
+            ? Keyboard.FocusedElement as UIElement
+            : null;
         StatusText.ToolTip = null;
         SearchButton.IsEnabled = false;
         ExportButton.IsEnabled = false;
@@ -146,7 +156,7 @@ public partial class MainWindow : Window, IDisposable
             var period = SelectedPeriod();
             var criteria = quick is null
                 ? EventQuery.Parse(SearchBox.Text, maximumLevel, period, _providerFilter)
-                : EventQuery.FromQuick(quick, maximumLevel, period);
+                : EventQuery.FromQuick(quick, maximumLevel, period, SearchBox.Text, _providerFilter);
             if (((ComboBoxItem)TimeBox.SelectedItem).Tag.ToString() == "custom")
             {
                 if (FromDate.SelectedDate is not { } from || ToDate.SelectedDate is not { } to || from > to)
@@ -160,33 +170,43 @@ public partial class MainWindow : Window, IDisposable
                 var filtered = batch.Where(row => EventQuery.Matches(row, criteria)).ToArray();
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (!CanShowFirstBatch(_operationCancellation, operation, queryCompleted, token))
+                    // Earlier results stay on screen until the new ones are complete.
+                    if (_groups.Count > 0 || !CanShowFirstBatch(_operationCancellation, operation, queryCompleted, token))
                         return;
                     previewRows.AddRange(filtered);
-                    EventsGrid.ItemsSource = ProblemGrouping.Group(previewRows);
+                    SetProblems(ProblemGrouping.Group(previewRows));
                     SetOperationStatus(() => Localization.Format("FirstBatch", previewRows.Count));
                 });
             }
             var eventFile = _eventFile;
             var tasks = channels.Select(channel => Task.Run(() =>
             {
+                var unreadable = false;
                 try
                 {
                     var key = $"{channel}\n{xpath}";
                     var cacheKey = criteria.Keyword is null ? key : $"{key}\nmessages";
                     IReadOnlyList<EventRow> Read() => WindowsEventReader.Read(channel, xpath, token, firstBatch: ShowFirstBatch,
-                        filePath: eventFile is not null, failIfTruncated: true, includeMessage: criteria.Keyword is not null);
+                        filePath: eventFile is not null, failIfTruncated: true, includeMessage: criteria.Keyword is not null,
+                        unreadable: () => unreadable = true);
                     // Live logs keep changing, so only a saved .evtx reuses earlier results.
                     var rows = eventFile is null ? Read() : _cache.GetOrAdd(cacheKey, Read, refresh);
-                    return (Rows: rows, Error: (string?)null, RequiresAdmin: false);
+                    // A later search reads a damaged file again, so its warning is shown again.
+                    if (unreadable)
+                        _cache.Clear();
+                    return (Rows: rows, Error: (string?)null, RequiresAdmin: false, Unreadable: unreadable);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
-                    return (Rows: (IReadOnlyList<EventRow>)[], Error: exception.Message, RequiresAdmin: exception is UnauthorizedAccessException);
+                    return (Rows: (IReadOnlyList<EventRow>)[], Error: exception.Message, RequiresAdmin: exception is UnauthorizedAccessException, Unreadable: unreadable);
                 }
             }, token));
             var results = await Task.WhenAll(tasks);
-            var (allRows, rows, groups) = await Task.Run(() =>
+            var occurrence = _selectedRow;
+            var selected = EventsGrid.SelectedItems.OfType<ProblemGroup>().Select(group => group.Events[^1].Identity).ToHashSet();
+            if (occurrence is not null)
+                selected.Add(occurrence.Identity);
+            var (allRows, rows, groups, restored) = await Task.Run(() =>
             {
                 var scanned = results.SelectMany(result => result.Rows).ToArray();
                 var matching = scanned.Where(row =>
@@ -194,16 +214,22 @@ public partial class MainWindow : Window, IDisposable
                     token.ThrowIfCancellationRequested();
                     return EventQuery.Matches(row, criteria);
                 }).ToArray();
-                return (scanned, matching, ProblemGrouping.Group(matching, token));
+                var grouped = ProblemGrouping.Group(matching, token);
+                // The problem being read comes first, which makes it the grid's SelectedItem.
+                var reselected = selected.Count == 0 ? [] : grouped
+                    .Where(group => group.Events.Any(row => selected.Contains(row.Identity)))
+                    .OrderByDescending(group => occurrence is not null && group.Events.Any(row => row.Identity == occurrence.Identity)).ToArray();
+                return (scanned, matching, grouped, reselected);
             }, token);
             token.ThrowIfCancellationRequested();
             queryCompleted = true;
             _rows = rows;
             _allRows = allRows;
             _groups = groups;
-            ApplySort();
+            ApplySort(restored, occurrence);
             ExportButton.IsEnabled = groups.Count > 0;
             var errors = results.Count(result => result.Error is not null);
+            var unreadableEvents = results.Any(result => result.Unreadable);
             var firstError = results.Select(result => result.Error).FirstOrDefault(error => error is not null);
             SetEmptyState(errors > 0 ? "QueryFailedHint" : "NoResultsHint");
             AdminButton.Visibility = results.Any(result => result.RequiresAdmin) ? Visibility.Visible : Visibility.Collapsed;
@@ -211,7 +237,8 @@ public partial class MainWindow : Window, IDisposable
             SetOperationStatus(() => Localization.Format("QuerySummary", allRows.Length, rows.Length,
                                      rows.Count(row => row.Level == "Critical"), rows.Count(row => row.Level == "Error"),
                                      rows.Count(row => row.Level == "Warning"), groups.Count) +
-                                 (errors > 0 ? Localization.Format("SkippedChannels", errors, firstError) : ""));
+                                 (errors > 0 ? Localization.Format("SkippedChannels", errors, firstError) : "") +
+                                 (unreadableEvents ? Localization.Text("UnreadableEvents") : ""));
         }
         catch (OperationCanceledException)
         {
@@ -241,6 +268,7 @@ public partial class MainWindow : Window, IDisposable
                 if (!queryCompleted)
                     ApplySort();
                 UpdateBusyState();
+                RestoreFocus(focused);
             }
         }
     }
@@ -249,11 +277,39 @@ public partial class MainWindow : Window, IDisposable
         bool queryCompleted, CancellationToken token) =>
         !token.IsCancellationRequested && ReferenceEquals(current, operation) && !queryCompleted;
 
-    private async void Window_Drop(object sender, DragEventArgs e)
+    // Returns keyboard focus to where a query took it from, unless the user has moved it since.
+    private void RestoreFocus(UIElement? focused)
     {
+        if (focused is null || Keyboard.FocusedElement is { } current and not (Window or ScrollViewer or DataGrid) && !ReferenceEquals(current, focused))
+            return;
+        if (focused is TextBox or Button)
+        {
+            focused.Focus();
+            return;
+        }
+        EventsGrid.UpdateLayout();
+        if (EventsGrid.SelectedItem is { } item && EventsGrid.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row)
+            row.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        else
+            EventsGrid.Focus();
+    }
+
+    private void Window_PreviewDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            return;
+        e.Effects = _operationCancellation is null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void Window_PreviewDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            return;
+        e.Handled = true;
         if (_operationCancellation is not null)
             return;
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } files ||
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } files ||
             !Path.GetExtension(files[0]).Equals(".evtx", StringComparison.OrdinalIgnoreCase))
         {
             SetOperationStatus(() => Localization.Text("DropEvtx"));
@@ -284,6 +340,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
         _eventFile = file is null ? null : Path.GetFullPath(file);
+        _cache.Clear();
         _quickQuery = null;
         _groups = [];
         _rows = [];
@@ -397,7 +454,7 @@ public partial class MainWindow : Window, IDisposable
         SetOperationStatus(() => Localization.Text("Exporting"));
         try
         {
-            var currentGroups = _groups;
+            var currentGroups = EventsGrid.Items.OfType<ProblemGroup>().ToArray();
             var includeXml = IncludeXmlBox.IsChecked == true;
             var exportLanguage = Localization.Instance.CurrentLanguage;
             await Task.Run(() =>
@@ -449,39 +506,60 @@ public partial class MainWindow : Window, IDisposable
         if (EventsGrid is null || SortBox.SelectedItem is not ComboBoxItem item)
             return;
 
+        EventsGrid.Items.SortDescriptions.Clear();
         ApplySort();
         UpdateFilterVisuals();
     }
 
-    private void ApplySort()
+    // Replaces the listed problems and keeps a sort made with a column header.
+    private void SetProblems(IEnumerable<ProblemGroup> groups)
+    {
+        var sorts = EventsGrid.Items.SortDescriptions.ToArray();
+        EventsGrid.ItemsSource = groups.ToArray();
+        foreach (var sort in sorts)
+        {
+            EventsGrid.Items.SortDescriptions.Add(sort);
+            foreach (var column in EventsGrid.Columns.Where(column => column.SortMemberPath == sort.PropertyName))
+                column.SortDirection = sort.Direction;
+        }
+    }
+
+    // Without restored, the problems selected now stay selected.
+    private void ApplySort(IReadOnlyList<ProblemGroup>? restored = null, EventRow? occurrence = null)
     {
         if (EventsGrid is null || SortBox.SelectedItem is not ComboBoxItem item)
             return;
 
-        var selected = EventsGrid.SelectedItems.OfType<ProblemGroup>().ToArray();
-        var current = EventsGrid.SelectedItem;
+        var current = EventsGrid.SelectedItem as ProblemGroup;
+        if (restored is null)
+        {
+            // A relabeled group keeps its event list, which identifies it here.
+            var selected = EventsGrid.SelectedItems.OfType<ProblemGroup>().Select(group => group.Events).ToHashSet(ReferenceEqualityComparer.Instance);
+            restored = _groups.Where(group => selected.Contains(group.Events))
+                .OrderByDescending(group => ReferenceEquals(group.Events, current?.Events)).ToArray();
+        }
         _restoringSelection = true;
         try
         {
-        EventsGrid.ItemsSource = (item.Tag.ToString() switch
-        {
-            "latest" => _groups.OrderByDescending(group => group.LastSeen),
-            "oldest" => _groups.OrderBy(group => group.FirstSeen),
-            "frequent" => _groups.OrderByDescending(group => group.Count),
-            "eventId" => _groups.OrderBy(group => group.EventId),
-            "provider" => _groups.OrderBy(group => group.Provider),
-            _ => _groups.AsEnumerable()
-        }).ToArray();
-        var available = _groups.ToHashSet(ReferenceEqualityComparer.Instance);
-        foreach (var group in selected.Where(available.Contains))
-            EventsGrid.SelectedItems.Add(group);
+            SetProblems(item.Tag.ToString() switch
+            {
+                "latest" => _groups.OrderByDescending(group => group.LastSeen),
+                "oldest" => _groups.OrderBy(group => group.FirstSeen),
+                "frequent" => _groups.OrderByDescending(group => group.Count),
+                "eventId" => _groups.OrderBy(group => group.EventId),
+                "provider" => _groups.OrderBy(group => group.Provider),
+                _ => _groups
+            });
+            EventsGrid.ReplaceSelection(restored);
         }
         finally
         {
             _restoringSelection = false;
         }
         if (!ReferenceEquals(current, EventsGrid.SelectedItem))
-            EventsGrid_SelectionChanged(EventsGrid, null);
+            ShowSelection(occurrence);
+        if (EventsGrid.SelectedItem is { } selectedItem)
+            EventsGrid.ScrollIntoView(selectedItem);
     }
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -540,15 +618,13 @@ public partial class MainWindow : Window, IDisposable
                 EventsGrid.SelectedItems.OfType<ProblemGroup>().Select(FormatSummary)));
             e.Handled = true;
         }
-        else if (e.Key == Key.Enter && OccurrencesGrid.IsKeyboardFocusWithin && OccurrencesGrid.SelectedItem is EventRow occurrence)
+        else if (e.Key == Key.Enter && (EventsGrid.IsKeyboardFocusWithin || OccurrencesGrid.IsKeyboardFocusWithin) && EventsGrid.SelectedItem is ProblemGroup)
         {
             e.Handled = true;
-            await LoadSelectedDetailsAsync(occurrence);
-        }
-        else if (e.Key == Key.Enter && EventsGrid.IsKeyboardFocusWithin && EventsGrid.SelectedItem is ProblemGroup)
-        {
-            e.Handled = true;
-            await LoadSelectedDetailsAsync();
+            if (DetailsTabs.SelectedItem == EventContentTab)
+                DetailsBox.Focus();
+            else
+                ParsedXmlTree.Focus();
         }
         else if (e.Key == Key.Escape)
         {
@@ -556,7 +632,7 @@ public partial class MainWindow : Window, IDisposable
             if (TimeBox.IsDropDownOpen || LevelBox.IsDropDownOpen || SortBox.IsDropDownOpen || ExportScopeBox.IsDropDownOpen ||
                 LanguageBox.IsDropDownOpen || FromDate.IsDropDownOpen || ToDate.IsDropDownOpen)
                 return;
-            if (FindBar.Visibility == Visibility.Visible && FindBar.IsKeyboardFocusWithin)
+            if (FindBar.IsVisible && DetailsTabs.IsKeyboardFocusWithin)
             {
                 CloseFind();
                 e.Handled = true;
@@ -629,11 +705,11 @@ public partial class MainWindow : Window, IDisposable
         var quick = _quickQuery is not null && EventQuery.QuickQueries.TryGetValue(_quickQuery, out var selectedQuick)
             ? selectedQuick
             : null;
-        var criteria = quick is null ? EventQuery.Parse(SearchBox.Text, 0, TimeSpan.Zero, _providerFilter) : null;
+        var criteria = EventQuery.Parse(SearchBox.Text, 0, TimeSpan.Zero, _providerFilter);
         var channelsOverridden = quick?.Channels is { Length: > 0 };
         var channelsEditable = _eventFile is null && !channelsOverridden;
         SystemBox.IsEnabled = ApplicationBox.IsEnabled = channelsEditable;
-        SetFilterActive(SearchBox, criteria?.Keyword is not null || criteria?.EventIds is not null);
+        SetFilterActive(SearchBox, criteria.Keyword is not null || criteria.EventIds is not null);
         SetFilterActive(TimeBox, timeItem.Tag.ToString() != "24");
         var custom = timeItem.Tag.ToString() == "custom";
         SetFilterActive(FromDate, custom);
@@ -650,11 +726,11 @@ public partial class MainWindow : Window, IDisposable
         var parts = new List<string>();
         if (quick is not null)
             parts.Add(Localization.Text(quick.Name));
-        if (criteria?.Keyword is { } keyword)
+        if (criteria.Keyword is { } keyword)
             parts.Add(Localization.Format("FilterKeyword", keyword));
-        if (criteria?.EventIds is { } eventIds)
+        if (criteria.EventIds is { } eventIds)
             parts.Add($"{Localization.Text("EventId")}: {string.Join(", ", eventIds)}");
-        if (criteria?.Providers is { Count: > 0 })
+        if (criteria.Providers is { Count: > 0 })
             parts.Add(Localization.Format("FilterProvider", string.Join(", ", criteria.Providers)));
         parts.Add(timeItem.Content.ToString()!);
         if (custom && FromDate.SelectedDate is { } from && ToDate.SelectedDate is { } to)
@@ -714,9 +790,6 @@ public partial class MainWindow : Window, IDisposable
     {
         if (_operationCancellation is not null)
             return;
-        var selectedGroup = EventsGrid.SelectedItem as ProblemGroup;
-        var selectedGroupRows = EventsGrid.SelectedItems.OfType<ProblemGroup>()
-            .Select(group => group.Events[0]).ToHashSet(ReferenceEqualityComparer.Instance);
         var selectedOccurrence = OccurrencesGrid.SelectedItem as EventRow;
         var selectedTab = DetailsTabs.SelectedIndex;
         _changingLanguage = true;
@@ -734,12 +807,7 @@ public partial class MainWindow : Window, IDisposable
 
             _groups = ProblemGrouping.RelabelAll(EventsGrid.ItemsSource as IEnumerable<ProblemGroup> ?? _groups);
             ApplySort();
-            var replacement = selectedGroup is null ? null : _groups.FirstOrDefault(group =>
-                ReferenceEquals(group.Events[0], selectedGroup.Events[0]));
-            EventsGrid.SelectedItem = replacement;
-            foreach (var group in _groups.Where(group => selectedGroupRows.Contains(group.Events[0])))
-                if (!EventsGrid.SelectedItems.Contains(group))
-                    EventsGrid.SelectedItems.Add(group);
+            var replacement = EventsGrid.SelectedItem as ProblemGroup;
             OccurrencesGrid.ItemsSource = replacement?.Events;
             OccurrencesGrid.SelectedItem = selectedOccurrence;
             OccurrencesHeader.Text = replacement is null
@@ -764,7 +832,10 @@ public partial class MainWindow : Window, IDisposable
             _ = LoadSelectedDetailsAsync(_selectedRow);
     }
 
-    private void EventsGrid_SelectionChanged(object sender, SelectionChangedEventArgs? e)
+    private void EventsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelection();
+
+    // Shows the selected problem with the given occurrence, or its latest one.
+    private void ShowSelection(EventRow? occurrence = null)
     {
         if (_changingLanguage || _restoringSelection)
             return;
@@ -782,8 +853,9 @@ public partial class MainWindow : Window, IDisposable
         {
             OccurrencesGrid.ItemsSource = group.Events;
             OccurrencesHeader.Text = Localization.Format("GroupedEventsCount", group.Count);
-            OccurrencesGrid.SelectedItem = group.Events[^1];
-            OccurrencesGrid.ScrollIntoView(group.Events[^1]);
+            var row = group.Events.FirstOrDefault(candidate => candidate.Identity == occurrence?.Identity) ?? group.Events[^1];
+            OccurrencesGrid.SelectedItem = row;
+            OccurrencesGrid.ScrollIntoView(row);
             ShowOccurrences(group.Count > 1);
         }
         else
@@ -791,6 +863,7 @@ public partial class MainWindow : Window, IDisposable
             OccurrencesGrid.ItemsSource = null;
             OccurrencesHeader.Text = Localization.Text("GroupedEvents");
             ShowOccurrences(false);
+            SetContentExpanded(false);
         }
     }
 
@@ -806,8 +879,6 @@ public partial class MainWindow : Window, IDisposable
         OccurrencesColumn.Width = show ? _occurrencesWidth : new GridLength(0);
         OccurrencesSplitterColumn.Width = new GridLength(show ? 8 : 0);
     }
-
-    private async void EventsGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e) => await LoadSelectedDetailsAsync();
 
     private void EventsGrid_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -849,7 +920,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal static Uri BuildEventSearchUri(EventRow row, string? message)
     {
-        var context = string.Join(' ', (message ?? "").Split((char[]?)null,
+        var context = string.Join(' ', RemovePrivateText(message ?? "", row.Computer).Split((char[]?)null,
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         // ponytail: search context is capped at 180 characters; widen it only if search quality proves insufficient.
         if (context.Length > 180)
@@ -862,6 +933,22 @@ public partial class MainWindow : Window, IDisposable
         return new Uri($"https://www.google.com/search?q={Uri.EscapeDataString(query)}");
     }
 
+    // Removes user folders, account IDs, GUIDs and the user and computer names from text that leaves this computer.
+    internal static string RemovePrivateText(string text, string computer)
+    {
+        text = UserFolderRegex().Replace(text, @"\Users");
+        text = AccountIdRegex().Replace(text, "");
+        text = ProblemGrouping.GuidRegex().Replace(text, "");
+        foreach (var name in new[] { computer, computer.Split('.')[0], Environment.MachineName, Environment.UserName }.Where(name => name.Length > 0))
+            text = Regex.Replace(text, $@"(?<!\w){Regex.Escape(name)}(?!\w)", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return text;
+    }
+
+    [GeneratedRegex(@"(?i)\\Users\\(?:[^\\/:*?""<>|\r\n]{1,64}(?=\\)|[^\\\s]+)")]
+    private static partial Regex UserFolderRegex();
+    [GeneratedRegex(@"\bS-1-5-21(?:-\d+)+\b")]
+    private static partial Regex AccountIdRegex();
+
     private async void OccurrencesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_changingLanguage)
@@ -871,12 +958,11 @@ public partial class MainWindow : Window, IDisposable
             await LoadSelectedDetailsAsync(row);
     }
 
-    private async Task LoadSelectedDetailsAsync(EventRow? selectedRow = null)
+    private async Task LoadSelectedDetailsAsync(EventRow row)
     {
         if (EventsGrid.SelectedItem is not ProblemGroup group)
             return;
 
-        var row = selectedRow ?? group.Events[^1];
         var request = ++_detailsLoadVersion;
         _selectedRow = row;
         _selectedMessage = row.Message ?? row.Details;
@@ -1119,8 +1205,12 @@ public partial class MainWindow : Window, IDisposable
         FindStatus.Text = index < 0 ? Localization.Text("FindNotFound") : "";
         if (index < 0)
             return false;
+        // The box draws a new selection only while it has focus.
+        var focused = Keyboard.FocusedElement;
+        DetailsBox.Focus();
         DetailsBox.Select(index, term.Length);
         DetailsBox.ScrollToLine(DetailsBox.GetLineIndexFromCharacterIndex(index));
+        focused?.Focus();
         return true;
     }
 
@@ -1144,10 +1234,14 @@ public partial class MainWindow : Window, IDisposable
     internal void RestoreLayout()
     {
         _persistLayout = true;
+        ApplyLayout(Localization.LoadLayout(Localization.SettingsPath));
+    }
+
+    internal void ApplyLayout(WindowLayout? layout)
+    {
         var area = SystemParameters.WorkArea;
         MinWidth = Math.Min(MinWidth, area.Width);
         MinHeight = Math.Min(MinHeight, area.Height);
-        var layout = Localization.LoadLayout(Localization.SettingsPath);
         Width = Math.Clamp(layout?.Width is > 0 and var width ? width : Width, MinWidth, area.Width);
         Height = Math.Clamp(layout?.Height is > 0 and var height ? height : Height, MinHeight, area.Height);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -1155,7 +1249,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         if (layout.Maximized)
             WindowState = WindowState.Maximized;
-        if (layout.ResultsWeight is > 0 and < 100 && layout.DetailsWeight is > 0 and < 100)
+        if (layout.ResultsWeight is > 0 and < 10_000 && layout.DetailsWeight is > 0 and < 10_000)
         {
             ResultsRow.Height = new GridLength(layout.ResultsWeight, GridUnitType.Star);
             DetailsRow.Height = new GridLength(layout.DetailsWeight, GridUnitType.Star);
